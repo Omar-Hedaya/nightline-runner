@@ -9,10 +9,14 @@ export class RunnerCharacter {
     this.root.add(this.body);
 
     // Optional external GLTF/GLB model support (loaded lazily via dynamic import)
+    this.gltfPivot = new THREE.Group();
+    this.body.add(this.gltfPivot);
     this.gltfModel = null;
     this.gltfMixer = null;
+    this.gltfAction = null;
+    this.gltfFootstepTimer = 0;
 
-    // Articulated human fallback joints
+    // Articulated human fallback joints (shown while GLB loads or if GLB fails)
     this.humanGroup = new THREE.Group();
     this.body.add(this.humanGroup);
 
@@ -41,32 +45,91 @@ export class RunnerCharacter {
   }
 
   /**
-   * Optional hook to load a rigged human .glb runner model via GLTFLoader.
-   * Dynamically imports GLTFLoader so initial startup never depends on extra CDN module specifiers.
+   * Load the real rigged human GLB runner model via GLTFLoader
+   * with DRACOLoader and MeshoptDecoder configured via CDN.
+   * Silently keeps the procedural fallback character if loading fails.
    */
-  async loadExternalModel(url) {
+  async loadExternalModel(url = './assets/runner-compressed.glb') {
     try {
-      const { GLTFLoader } = await import(
-        'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/GLTFLoader.js'
-      );
+      const [{ GLTFLoader }, { DRACOLoader }, { MeshoptDecoder }] = await Promise.all([
+        import('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/GLTFLoader.js'),
+        import('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/DRACOLoader.js'),
+        import('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/libs/meshopt_decoder.module.js'),
+      ]);
+
       const loader = new GLTFLoader();
+
+      const dracoLoader = new DRACOLoader();
+      dracoLoader.setDecoderPath(
+        'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/libs/draco/gltf/'
+      );
+      loader.setDRACOLoader(dracoLoader);
+
+      if (MeshoptDecoder) {
+        if (MeshoptDecoder.ready) {
+          await MeshoptDecoder.ready;
+        }
+        loader.setMeshoptDecoder(MeshoptDecoder);
+      }
+
       const gltf = await loader.loadAsync(url);
-      this.gltfModel = gltf.scene;
-      this.gltfModel.traverse((child) => {
-        if (child.isMesh) {
+      const model = gltf.scene;
+
+      // Enable shadows and prevent skinned-mesh frustum culling glitches
+      model.traverse((child) => {
+        if (child.isMesh || child.isSkinnedMesh) {
           child.castShadow = true;
           child.receiveShadow = true;
+          child.frustumCulled = false;
+          if (child.material && child.material.isMeshStandardMaterial) {
+            child.material.envMapIntensity = 1.0;
+          }
         }
       });
-      this.gltfModel.rotation.y = Math.PI;
-      this.body.add(this.gltfModel);
-      this.humanGroup.visible = false;
-      if (gltf.animations && gltf.animations.length > 0) {
-        this.gltfMixer = new THREE.AnimationMixer(this.gltfModel);
-        this.gltfMixer.clipAction(gltf.animations[0]).play();
+
+      // Orient facing away from the camera along the running direction (-Z)
+      // Mixamo FBX->GLB characters face +Z by default, so rotate 180 degrees around Y.
+      model.rotation.y = Math.PI;
+      model.updateMatrixWorld(true);
+
+      // Compute raw bounds to auto-scale to ~1.8 units tall
+      const rawBox = new THREE.Box3().setFromObject(model);
+      const rawSize = new THREE.Vector3();
+      rawBox.getSize(rawSize);
+      const targetHeight = 1.8;
+      if (rawSize.y > 0.001) {
+        const scale = targetHeight / rawSize.y;
+        model.scale.setScalar(scale);
       }
+      model.updateMatrixWorld(true);
+
+      // Center horizontally and align feet precisely on y = 0
+      const scaledBox = new THREE.Box3().setFromObject(model);
+      const scaledCenter = new THREE.Vector3();
+      scaledBox.getCenter(scaledCenter);
+      model.position.x -= scaledCenter.x;
+      model.position.z -= scaledCenter.z;
+      model.position.y -= scaledBox.min.y;
+
+      this.gltfPivot.add(model);
+      this.gltfModel = model;
+      this.humanGroup.visible = false;
+
+      // Detect and loop embedded running animation clip
+      if (gltf.animations && gltf.animations.length > 0) {
+        this.gltfMixer = new THREE.AnimationMixer(model);
+        const runClip =
+          gltf.animations.find((c) => /run/i.test(c.name)) || gltf.animations[0];
+        this.gltfAction = this.gltfMixer.clipAction(runClip);
+        this.gltfAction.setLoop(THREE.LoopRepeat, Infinity);
+        this.gltfAction.play();
+      }
+
+      dracoLoader.dispose();
       return true;
-    } catch {
+    } catch (err) {
+      // Silently keep procedural fallback character active
+      console.warn('GLB runner unavailable, keeping procedural fallback:', err);
       return false;
     }
   }
@@ -317,6 +380,10 @@ export class RunnerCharacter {
     this.root.position.set(0, 0, 0);
     this.body.rotation.set(0, 0, 0);
     this.body.position.set(0, 0, 0);
+    this.gltfPivot.rotation.set(0, 0, 0);
+    this.gltfPivot.position.set(0, 0, 0);
+    this.gltfPivot.scale.set(1, 1, 1);
+    this.gltfFootstepTimer = 0;
     this.hip.position.set(0, 0.94, 0);
     this.hip.rotation.set(0, 0, 0);
     this.torso.rotation.set(0, 0, 0);
@@ -335,10 +402,6 @@ export class RunnerCharacter {
   }
 
   update(dt, state) {
-    if (this.gltfMixer) {
-      this.gltfMixer.update(dt * (state.speed ? Math.max(0.8, state.speed / CONFIG.BASE_SPEED) : 0.6));
-    }
-
     // Shield aura spin & pulse
     if (state.shieldTimer > 0) {
       this.shieldMesh.visible = true;
@@ -364,6 +427,90 @@ export class RunnerCharacter {
     this.bankAngle = THREE.MathUtils.lerp(this.bankAngle, targetBank, Math.min(1, dt * 14));
     this.body.rotation.z = this.bankAngle;
     this.body.rotation.y = this.bankAngle * 0.3;
+
+    // Dedicated real GLB runner animation path
+    if (this.gltfModel) {
+      const speedScale = state.speed
+        ? THREE.MathUtils.clamp(state.speed / CONFIG.BASE_SPEED, 0.85, 2.2)
+        : 0.7;
+
+      if (this.gltfMixer) {
+        if (state.mode === 'menu') {
+          this.gltfMixer.update(dt * 0.42);
+        } else if (state.mode === 'playing') {
+          const animRate = state.isGrounded && !state.isSliding ? speedScale : speedScale * 0.5;
+          this.gltfMixer.update(dt * animRate);
+        }
+      }
+
+      // Smooth procedural pitch, crouch, and stumble wobble
+      const stumbleTilt =
+        state.stumbleTimer > 0 ? Math.sin(performance.now() * 0.036) * 0.16 : 0;
+
+      if (state.isSliding) {
+        // Low crouch-slide / forward tuck lean to clearly pass beneath gantries without clipping gravel
+        this.gltfPivot.rotation.x = THREE.MathUtils.lerp(
+          this.gltfPivot.rotation.x,
+          0.85,
+          Math.min(1, dt * 18)
+        );
+        this.gltfPivot.scale.y = THREE.MathUtils.lerp(
+          this.gltfPivot.scale.y,
+          0.56,
+          Math.min(1, dt * 18)
+        );
+        this.gltfPivot.position.y = THREE.MathUtils.lerp(
+          this.gltfPivot.position.y,
+          0.24,
+          Math.min(1, dt * 18)
+        );
+      } else if (!state.isGrounded) {
+        // Athletic forward tilt during jump rise, level out on descent
+        const jumpPitch = state.velY > 0 ? -0.18 : 0.12;
+        this.gltfPivot.rotation.x = THREE.MathUtils.lerp(
+          this.gltfPivot.rotation.x,
+          jumpPitch,
+          Math.min(1, dt * 12)
+        );
+        this.gltfPivot.scale.y = THREE.MathUtils.lerp(
+          this.gltfPivot.scale.y,
+          0.92,
+          Math.min(1, dt * 12)
+        );
+        this.gltfPivot.position.y = THREE.MathUtils.lerp(
+          this.gltfPivot.position.y,
+          0,
+          Math.min(1, dt * 12)
+        );
+      } else {
+        this.gltfPivot.rotation.x = THREE.MathUtils.lerp(
+          this.gltfPivot.rotation.x,
+          state.mode === 'playing' ? -0.06 : 0,
+          Math.min(1, dt * 12)
+        );
+        this.gltfPivot.scale.y = THREE.MathUtils.lerp(
+          this.gltfPivot.scale.y,
+          1.0,
+          Math.min(1, dt * 14)
+        );
+        this.gltfPivot.position.y = THREE.MathUtils.lerp(
+          this.gltfPivot.position.y,
+          0,
+          Math.min(1, dt * 14)
+        );
+      }
+      this.gltfPivot.rotation.z = stumbleTilt;
+
+      // Sync footstep audio callbacks while running on the ground
+      if (state.mode === 'playing' && state.isGrounded && !state.isSliding && state.onFootstep) {
+        this.gltfFootstepTimer += dt * speedScale;
+        if (this.gltfFootstepTimer >= 0.31) {
+          this.gltfFootstepTimer = 0;
+          state.onFootstep();
+        }
+      }
+      return;
+    }
 
     if (state.mode === 'menu') {
       const breath = Math.sin(performance.now() * 0.0026);
