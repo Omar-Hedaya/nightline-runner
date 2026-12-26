@@ -15,6 +15,11 @@ export class ObstacleManager {
     this.nextSpawnZ = -44;
     this.waveCount = 0;
 
+    // Pooled SpotLight tracking the closest oncoming train (real reflections off wet rails at 60 FPS)
+    this.trainSpotLight = new THREE.SpotLight(0xfff4d6, 0, 52, Math.PI / 6.5, 0.5, 1.3);
+    this.scene.add(this.trainSpotLight);
+    this.scene.add(this.trainSpotLight.target);
+
     this._initMaterials();
     this._initPools();
   }
@@ -23,62 +28,83 @@ export class ObstacleManager {
     this.matCommuter = new THREE.MeshStandardMaterial({
       map: this.textures.commuterSide.map,
       roughnessMap: this.textures.commuterSide.roughnessMap,
-      emissiveMap: this.textures.commuterSide.emissiveMap,
-      emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.9,
-      roughness: 0.45,
-      metalness: 0.55,
+      bumpMap: this.textures.commuterSide.bumpMap,
+      bumpScale: 0.04,
+      roughness: 0.4,
+      metalness: 0.62,
+      envMapIntensity: 1.25,
     });
 
     this.matFreightRust = new THREE.MeshStandardMaterial({
       map: this.textures.freightRust.map,
       roughnessMap: this.textures.freightRust.roughnessMap,
-      roughness: 0.65,
-      metalness: 0.42,
+      bumpMap: this.textures.freightRust.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.6,
+      metalness: 0.48,
+      envMapIntensity: 1.0,
     });
 
     this.matFreightTeal = new THREE.MeshStandardMaterial({
       map: this.textures.freightTeal.map,
       roughnessMap: this.textures.freightTeal.roughnessMap,
-      roughness: 0.62,
-      metalness: 0.48,
+      bumpMap: this.textures.freightTeal.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.54,
+      metalness: 0.52,
+      envMapIntensity: 1.1,
     });
 
     this.matTrainRoof = new THREE.MeshStandardMaterial({
-      color: 0x2a313b,
-      roughness: 0.68,
-      metalness: 0.5,
+      color: 0x475569,
+      roughness: 0.58,
+      metalness: 0.55,
     });
 
     this.matBogie = new THREE.MeshStandardMaterial({
-      color: 0x171a20,
-      roughness: 0.72,
-      metalness: 0.65,
+      color: 0x1e293b,
+      roughness: 0.68,
+      metalness: 0.72,
     });
 
-    this.matWindshield = new THREE.MeshStandardMaterial({
-      color: 0x0f1a29,
-      roughness: 0.14,
-      metalness: 0.85,
+    // Dark sky-reflective glass (windshield & passenger windows — reflects PMREM daytime sky!)
+    this.matReflectiveGlass = new THREE.MeshStandardMaterial({
+      color: 0x0c192c,
+      roughness: 0.08,
+      metalness: 0.92,
+      envMapIntensity: 1.9,
     });
 
-    this.matHeadlight = new THREE.MeshBasicMaterial({ color: 0xfff7dc });
+    this.matChrome = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.16,
+      metalness: 0.96,
+      envMapIntensity: 1.6,
+    });
+
+    this.matDoorPanel = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      roughness: 0.36,
+      metalness: 0.72,
+    });
+
+    this.matHeadlightLens = new THREE.MeshBasicMaterial({ color: 0xfffce8 });
     this.matTaillight = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
 
     this.matBeam = new THREE.MeshBasicMaterial({
-      color: 0xffe8b0,
+      color: 0xfff0c2,
       transparent: true,
-      opacity: 0.11,
+      opacity: 0.09,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
 
-    this.matHeadlightGlow = new THREE.SpriteMaterial({
-      map: this.textures.headlightGlow,
-      color: 0xfff2cc,
+    this.matLensFlare = new THREE.SpriteMaterial({
+      map: this.textures.headlightFlare,
+      color: 0xfff6dc,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -94,49 +120,50 @@ export class ObstacleManager {
 
     this.matHazard = new THREE.MeshStandardMaterial({
       map: this.textures.hazard,
-      roughness: 0.5,
-      metalness: 0.15,
+      roughness: 0.48,
+      metalness: 0.18,
     });
 
     this.matSteel = new THREE.MeshStandardMaterial({
-      color: 0x3b4454,
-      roughness: 0.42,
-      metalness: 0.8,
+      color: 0x475569,
+      roughness: 0.38,
+      metalness: 0.82,
     });
 
     this.matBeacon = new THREE.MeshBasicMaterial({ color: 0xffa726 });
 
     this.matGantrySign = new THREE.MeshStandardMaterial({
       map: this.textures.gantrySign,
-      emissiveMap: this.textures.gantrySign,
-      emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.82,
-      roughness: 0.35,
+      roughness: 0.34,
+      metalness: 0.12,
     });
 
     this.matCoin = new THREE.MeshStandardMaterial({
       map: this.textures.coin,
       color: 0xffcf40,
       emissive: 0x6b4500,
-      emissiveIntensity: 0.35,
-      roughness: 0.18,
-      metalness: 0.92,
+      emissiveIntensity: 0.25,
+      roughness: 0.14,
+      metalness: 0.95,
+      envMapIntensity: 1.7,
     });
 
     this.matMagnet = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.95,
-      roughness: 0.2,
-      metalness: 0.6,
+      color: 0x0ea5e9,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.75,
+      roughness: 0.18,
+      metalness: 0.75,
+      envMapIntensity: 1.5,
     });
 
     this.matShield = new THREE.MeshStandardMaterial({
-      color: 0x34d399,
-      emissive: 0x10b981,
-      emissiveIntensity: 0.95,
-      roughness: 0.2,
-      metalness: 0.6,
+      color: 0x10b981,
+      emissive: 0x059669,
+      emissiveIntensity: 0.75,
+      roughness: 0.18,
+      metalness: 0.75,
+      envMapIntensity: 1.5,
     });
   }
 
@@ -153,19 +180,19 @@ export class ObstacleManager {
 
     // Main car body
     const body = new THREE.Mesh(new THREE.BoxGeometry(width, height, length), [
-      bodyMat, // +x
-      bodyMat, // -x
-      this.matTrainRoof, // +y
-      this.matBogie, // -y
-      this.matTrainRoof, // +z (front face toward player)
-      this.matTrainRoof, // -z (rear face)
+      bodyMat,
+      bodyMat,
+      this.matTrainRoof,
+      this.matBogie,
+      bodyMat,
+      this.matTrainRoof,
     ]);
     body.position.y = height / 2 + 0.62;
     body.castShadow = true;
     body.receiveShadow = true;
     group.add(body);
 
-    // Roof bevel & AC pods
+    // Metallic roof cap & AC units
     const roofCap = new THREE.Mesh(new THREE.BoxGeometry(width - 0.18, 0.22, length - 0.25), this.matTrainRoof);
     roofCap.position.y = height + 0.68;
     group.add(roofCap);
@@ -177,7 +204,41 @@ export class ObstacleManager {
       group.add(ac);
     }
 
-    // Undercarriage bogies & wheels
+    // Metallic side trim rails & reflective glass windows (for commuter trains)
+    const sideWinGeo = new THREE.BoxGeometry(0.05, 0.92, 1.85);
+    const frameGeo = new THREE.BoxGeometry(0.03, 1.04, 1.98);
+    const doorGeo = new THREE.BoxGeometry(0.04, 2.15, 1.35);
+
+    if (styleIdx === 0) {
+      for (const side of [-1, 1]) {
+        const sx = side * (width / 2 + 0.01);
+        // Horizontal chrome drip rail
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, length - 0.4), this.matChrome);
+        trim.position.set(sx, 3.68, 0);
+        group.add(trim);
+
+        for (let z = -length / 2 + 2.2; z < length / 2 - 1.8; z += 2.75) {
+          if (Math.abs(z) < 1.5 || Math.abs(Math.abs(z) - length * 0.32) < 1.2) {
+            // Sliding metallic door with dark glass inset
+            const door = new THREE.Mesh(doorGeo, this.matDoorPanel);
+            door.position.set(sx, 2.0, z);
+            group.add(door);
+            const dw = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.72, 0.72), this.matReflectiveGlass);
+            dw.position.set(sx + side * 0.01, 2.55, z);
+            group.add(dw);
+          } else {
+            const frame = new THREE.Mesh(frameGeo, this.matBogie);
+            frame.position.set(sx, 2.65, z);
+            group.add(frame);
+            const win = new THREE.Mesh(sideWinGeo, this.matReflectiveGlass);
+            win.position.set(sx + side * 0.01, 2.65, z);
+            group.add(win);
+          }
+        }
+      }
+    }
+
+    // Undercarriage bogies
     const bogieGeo = new THREE.BoxGeometry(2.1, 0.56, 2.6);
     for (const bz of [-length * 0.33, length * 0.33]) {
       const bogie = new THREE.Mesh(bogieGeo, this.matBogie);
@@ -185,54 +246,74 @@ export class ObstacleManager {
       group.add(bogie);
     }
 
-    // Front face (+Z facing approaching runner)
+    // Front cab face (+Z facing approaching runner)
     const frontZ = length / 2 + 0.02;
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(width - 0.38, 1.05, 0.08), this.matWindshield);
-    windshield.position.set(0, 2.8, frontZ);
+    const wsFrame = new THREE.Mesh(new THREE.BoxGeometry(width - 0.24, 1.18, 0.08), this.matBogie);
+    wsFrame.position.set(0, 2.82, frontZ);
+    group.add(wsFrame);
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(width - 0.38, 1.04, 0.1), this.matReflectiveGlass);
+    windshield.position.set(0, 2.82, frontZ + 0.01);
     group.add(windshield);
 
-    // Front amber destination strip
-    const dest = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.16, 0.06), this.matBeacon);
-    dest.position.set(0, 3.55, frontZ);
+    // Metallic windshield divider & destination display bar
+    const divider = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.06, 0.12), this.matChrome);
+    divider.position.set(0, 2.82, frontZ + 0.015);
+    group.add(divider);
+
+    const dest = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.18, 0.06), this.matBeacon);
+    dest.position.set(0, 3.58, frontZ + 0.01);
     group.add(dest);
 
-    // Dual front headlights + additive glow sprites + volumetric beam cones
+    // Circular glass headlight housings + bright radial lens flare sprites + subtle cone beams
     const headlightGroup = new THREE.Group();
-    const beamGeo = new THREE.ConeGeometry(1.9, 13.5, 14, 1, true);
+    const housingGeo = new THREE.CylinderGeometry(0.24, 0.27, 0.14, 16);
+    housingGeo.rotateX(Math.PI / 2);
+    const lensGeo = new THREE.CircleGeometry(0.2, 16);
+    const beamGeo = new THREE.ConeGeometry(1.8, 14, 14, 1, true);
     beamGeo.rotateX(-Math.PI / 2);
-    for (const hx of [-0.82, 0.82]) {
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.08), this.matHeadlight);
-      lamp.position.set(hx, 1.38, frontZ);
-      headlightGroup.add(lamp);
 
-      const glow = new THREE.Sprite(this.matHeadlightGlow);
-      glow.position.set(hx, 1.38, frontZ + 0.12);
-      glow.scale.set(2.4, 2.4, 1);
-      headlightGroup.add(glow);
+    const flares = [];
+    for (const hx of [-0.78, 0.78]) {
+      const bezel = new THREE.Mesh(housingGeo, this.matChrome);
+      bezel.position.set(hx, 1.38, frontZ + 0.04);
+      headlightGroup.add(bezel);
+
+      const lens = new THREE.Mesh(lensGeo, this.matHeadlightLens);
+      lens.position.set(hx, 1.38, frontZ + 0.12);
+      headlightGroup.add(lens);
+
+      const flare = new THREE.Sprite(this.matLensFlare);
+      flare.position.set(hx, 1.38, frontZ + 0.18);
+      flare.scale.set(2.9, 1.65, 1);
+      headlightGroup.add(flare);
+      flares.push(flare);
 
       const beam = new THREE.Mesh(beamGeo, this.matBeam);
-      beam.position.set(hx, 1.25, frontZ + 6.75);
+      beam.position.set(hx, 1.24, frontZ + 7.0);
       headlightGroup.add(beam);
     }
     group.add(headlightGroup);
 
-    // Rear red taillights (-Z side)
-    const tailGroup = new THREE.Group();
-    for (const tx of [-0.82, 0.82]) {
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.08), this.matTaillight);
-      tl.position.set(tx, 1.38, -frontZ);
-      tailGroup.add(tl);
-
+    // Rear red circular taillights (-Z side)
+    const tlGeo = new THREE.CylinderGeometry(0.16, 0.18, 0.1, 14);
+    tlGeo.rotateX(Math.PI / 2);
+    for (const tx of [-0.78, 0.78]) {
+      const bezel = new THREE.Mesh(tlGeo, this.matBogie);
+      bezel.position.set(tx, 1.38, -frontZ - 0.02);
+      group.add(bezel);
+      const tl = new THREE.Mesh(new THREE.CircleGeometry(0.13, 14), this.matTaillight);
+      tl.rotation.y = Math.PI;
+      tl.position.set(tx, 1.38, -frontZ - 0.08);
+      group.add(tl);
       const tg = new THREE.Sprite(this.matRedGlow);
-      tg.position.set(tx, 1.38, -frontZ - 0.12);
-      tg.scale.set(1.7, 1.7, 1);
-      tailGroup.add(tg);
+      tg.position.set(tx, 1.38, -frontZ - 0.14);
+      tg.scale.set(1.8, 1.8, 1);
+      group.add(tg);
     }
-    group.add(tailGroup);
 
-    // Front bumper / cowcatcher
-    const bumper = new THREE.Mesh(new THREE.BoxGeometry(width + 0.06, 0.36, 0.22), this.matHazard);
-    bumper.position.set(0, 0.85, frontZ + 0.06);
+    // Front hazard bumper / cowcatcher
+    const bumper = new THREE.Mesh(new THREE.BoxGeometry(width + 0.06, 0.36, 0.24), this.matHazard);
+    bumper.position.set(0, 0.85, frontZ + 0.08);
     group.add(bumper);
 
     group.visible = false;
@@ -241,6 +322,7 @@ export class ObstacleManager {
       type: 'train',
       mesh: group,
       headlightGroup,
+      flares,
       length,
       width,
       height: height + 0.7,
@@ -249,6 +331,7 @@ export class ObstacleManager {
       moving: false,
       speed: 0,
       hornPlayed: false,
+      nearMissAwarded: false,
       box: new THREE.Box3(),
     };
   }
@@ -271,7 +354,6 @@ export class ObstacleManager {
     boardLow.position.set(0, 0.42, 0);
     group.add(boardLow);
 
-    // Amber warning beacons on top corners
     const beacons = [];
     for (const bx of [-0.96, 0.96]) {
       const b = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), this.matBeacon);
@@ -297,7 +379,6 @@ export class ObstacleManager {
 
   _buildGantryMesh() {
     const group = new THREE.Group();
-    // Side steel columns
     const colGeo = new THREE.BoxGeometry(0.22, 2.75, 0.22);
     for (const cx of [-1.3, 1.3]) {
       const col = new THREE.Mesh(colGeo, this.matSteel);
@@ -305,7 +386,6 @@ export class ObstacleManager {
       col.castShadow = true;
       group.add(col);
     }
-    // Overhead low-clearance sign beam (bottom edge at y = 1.24 so slide height 0.78 clears easily!)
     const signBoard = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.88, 0.24), [
       this.matSteel,
       this.matSteel,
@@ -318,7 +398,6 @@ export class ObstacleManager {
     signBoard.castShadow = true;
     group.add(signBoard);
 
-    // Top truss bar
     const topBar = new THREE.Mesh(new THREE.BoxGeometry(2.86, 0.16, 0.28), this.matHazard);
     topBar.position.set(0, 2.66, 0);
     group.add(topBar);
@@ -352,12 +431,12 @@ export class ObstacleManager {
     const group = new THREE.Group();
     const coreMat = kind === 'magnet' ? this.matMagnet : this.matShield;
     const core = new THREE.Mesh(
-      kind === 'magnet' ? new THREE.TorusGeometry(0.34, 0.1, 10, 18) : new THREE.OctahedronGeometry(0.38, 0),
+      kind === 'magnet' ? new THREE.TorusGeometry(0.34, 0.1, 12, 20) : new THREE.OctahedronGeometry(0.38, 0),
       coreMat
     );
     group.add(core);
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.54, 0.035, 8, 24),
+      new THREE.TorusGeometry(0.54, 0.04, 8, 24),
       new THREE.MeshBasicMaterial({ color: kind === 'magnet' ? 0x7dd3fc : 0x6ee7b7 })
     );
     group.add(ring);
@@ -424,7 +503,6 @@ export class ObstacleManager {
     this.waveCount++;
     const difficulty = Math.min(1, distance / 900);
     const lanes = [0, 1, 2];
-    // Shuffle lanes cleanly
     for (let i = lanes.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [lanes[i], lanes[j]] = [lanes[j], lanes[i]];
@@ -437,13 +515,13 @@ export class ObstacleManager {
     const roll = Math.random();
 
     if (roll < 0.36) {
-      // Double train canyon leaving 1 clear lane full of coins
       for (const lane of [occA, occB]) {
         const train = this._acquire(this.trains);
         if (!train) continue;
         train.active = true;
         train.lane = lane;
         train.hornPlayed = false;
+        train.nearMissAwarded = false;
         const oncoming = Math.random() < 0.25 + difficulty * 0.42;
         train.moving = oncoming;
         train.speed = oncoming ? 10 + difficulty * 9 : 0;
@@ -453,7 +531,6 @@ export class ObstacleManager {
       }
       this._spawnCoinLine(safeLane, z + 3, 5, 2.8, 1.0, false);
     } else if (roll < 0.65) {
-      // Jumpable construction barrier + overhead gantry combo
       const b = this._acquire(this.barriers);
       if (b) {
         b.active = true;
@@ -472,19 +549,18 @@ export class ObstacleManager {
         this._spawnCoinLine(occB, z + 1, 3, 2.6, 0.58, false);
       }
 
-      // Optional train further in safe lane? No, keep wave fair!
-      if (Math.random() < 0.35) {
+      if (Math.random() < 0.42) {
         this._spawnPowerup(safeLane, z - 4);
       } else {
         this._spawnCoinLine(safeLane, z + 2, 4, 2.6, 1.0, false);
       }
     } else if (roll < 0.86) {
-      // Single oncoming express train + jump barrier on another lane
       const train = this._acquire(this.trains);
       if (train) {
         train.active = true;
         train.lane = occA;
         train.hornPlayed = false;
+        train.nearMissAwarded = false;
         train.moving = true;
         train.speed = 13 + difficulty * 11;
         train.headlightGroup.visible = true;
@@ -500,7 +576,6 @@ export class ObstacleManager {
       }
       this._spawnCoinLine(safeLane, z + 4, 5, 2.5, 1.0, false);
     } else {
-      // Overhead gantry + coin reward lane + powerup chance
       const g = this._acquire(this.gantries);
       if (g) {
         g.active = true;
@@ -516,7 +591,7 @@ export class ObstacleManager {
         b.mesh.position.set(CONFIG.LANE_POSITIONS[occA], 0, z - 5);
         b.mesh.visible = true;
       }
-      if (this.waveCount % 4 === 0) {
+      if (this.waveCount % 3 === 0) {
         this._spawnPowerup(occB, z - 2);
       } else {
         this._spawnCoinLine(occB, z + 3, 5, 2.6, 1.0, false);
@@ -524,8 +599,7 @@ export class ObstacleManager {
     }
   }
 
-  update(dt, playerZ, playerPos, distance, magnetActive, onTrainHorn) {
-    // Keep spawning waves well ahead of the camera
+  update(dt, playerZ, playerPos, distance, magnetActive, inTunnel, onTrainHorn, onNearMiss) {
     const spawnHorizon = playerZ - 145;
     while (this.nextSpawnZ > spawnHorizon) {
       this._spawnWave(this.nextSpawnZ, distance);
@@ -535,8 +609,9 @@ export class ObstacleManager {
 
     const now = performance.now() * 0.001;
     const warningLanes = [false, false, false];
+    let nearestTrain = null;
+    let nearestDist = Infinity;
 
-    // Update trains
     for (const t of this.trains) {
       if (!t.active) continue;
       if (t.moving) {
@@ -549,13 +624,34 @@ export class ObstacleManager {
             if (onTrainHorn) onTrainHorn();
           }
         }
+        if (distAhead > 0 && distAhead < nearestDist) {
+          nearestDist = distAhead;
+          nearestTrain = t;
+        }
       }
-      // Update world Box3 with slight fair inset
+
+      // Boost headlight flare inside tunnels
+      const flareScale = inTunnel ? 3.9 : 2.6;
+      for (const fl of t.flares) {
+        fl.scale.set(flareScale, flareScale * 0.56, 1);
+      }
+
       const hw = t.width * 0.45;
       const hl = t.length * 0.48;
       const p = t.mesh.position;
       t.box.min.set(p.x - hw, 0.2, p.z - hl);
       t.box.max.set(p.x + hw, t.height - 0.1, p.z + hl);
+
+      // Near-Miss Bonus: passing tightly beside an oncoming train's front nose
+      if (t.moving && !t.nearMissAwarded) {
+        const frontZ = p.z + t.length / 2;
+        const dz = frontZ - playerZ;
+        const dx = Math.abs(playerPos.x - p.x);
+        if (dz > -0.8 && dz < 2.2 && dx > 1.4 && dx <= CONFIG.NEAR_MISS_LATERAL_MAX) {
+          t.nearMissAwarded = true;
+          if (onNearMiss) onNearMiss();
+        }
+      }
 
       if (p.z - t.length / 2 > playerZ + 18) {
         t.active = false;
@@ -563,7 +659,17 @@ export class ObstacleManager {
       }
     }
 
-    // Update barriers & blinking amber beacons
+    // Track pooled SpotLight onto nearest oncoming train for real wet-rail headlight reflections
+    if (nearestTrain) {
+      const p = nearestTrain.mesh.position;
+      const frontZ = p.z + nearestTrain.length / 2 + 0.3;
+      this.trainSpotLight.position.set(p.x, 1.5, frontZ);
+      this.trainSpotLight.target.position.set(p.x, 0, frontZ + 18);
+      this.trainSpotLight.intensity = inTunnel ? 85 : 32;
+    } else {
+      this.trainSpotLight.intensity = 0;
+    }
+
     const blink = Math.sin(now * 9.0) > 0;
     for (const b of this.barriers) {
       if (!b.active) continue;
@@ -579,11 +685,9 @@ export class ObstacleManager {
       }
     }
 
-    // Update overhead gantries (low clearance: hit player unless sliding!)
     for (const g of this.gantries) {
       if (!g.active) continue;
       const p = g.mesh.position;
-      // Box starts at y = 1.22 so sliding player (height 0.78) clears cleanly underneath
       g.box.min.set(p.x - 1.25, 1.22, p.z - 0.28);
       g.box.max.set(p.x + 1.25, 2.75, p.z + 0.28);
       if (p.z > playerZ + 14) {
@@ -592,7 +696,6 @@ export class ObstacleManager {
       }
     }
 
-    // Update spinning coins & magnet attraction
     for (const c of this.coins) {
       if (!c.active) continue;
       c.mesh.rotation.y += dt * 3.4;
@@ -604,7 +707,7 @@ export class ObstacleManager {
         const dz = playerPos.z - c.mesh.position.z;
         const distSq = dx * dx + dy * dy + dz * dz;
         if (distSq < CONFIG.MAGNET_RADIUS * CONFIG.MAGNET_RADIUS) {
-          const pull = Math.min(1, dt * 14);
+          const pull = Math.min(1, dt * 16);
           c.mesh.position.x += dx * pull;
           c.baseY += dy * pull;
           c.mesh.position.z += dz * pull;
@@ -617,7 +720,6 @@ export class ObstacleManager {
       }
     }
 
-    // Update power-ups
     for (const pu of this.powerups) {
       if (!pu.active) continue;
       pu.mesh.rotation.y += dt * 2.4;
@@ -642,7 +744,7 @@ export class ObstacleManager {
       const dx = px - c.mesh.position.x;
       const dy = py - c.mesh.position.y;
       const dz = pz - c.mesh.position.z;
-      if (dx * dx + dy * dy + dz * dz < 1.35 * 1.35) {
+      if (dx * dx + dy * dy + dz * dz < 1.38 * 1.38) {
         c.active = false;
         c.mesh.visible = false;
         onCoin();
@@ -654,7 +756,7 @@ export class ObstacleManager {
       const dx = px - pu.mesh.position.x;
       const dy = py - pu.mesh.position.y;
       const dz = pz - pu.mesh.position.z;
-      if (dx * dx + dy * dy + dz * dz < 1.5 * 1.5) {
+      if (dx * dx + dy * dy + dz * dz < 1.55 * 1.55) {
         pu.active = false;
         pu.mesh.visible = false;
         onPowerup(pu.kind);
@@ -694,6 +796,7 @@ export class ObstacleManager {
         item.mesh.visible = false;
       }
     }
+    this.trainSpotLight.intensity = 0;
     this.nextSpawnZ = -44;
     this.waveCount = 0;
   }

@@ -3,17 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0d1420" />
+  <meta name="theme-color" content="#6fa8dc" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1420'/%3E%3Cpath d='M18 48V16h8l12 20V16h8v32h-8L26 28v20z' fill='%23f59e0b'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f2744'/%3E%3Cpath d='M18 48V16h8l12 20V16h8v32h-8L26 28v20z' fill='%23f59e0b'/%3E%3C/svg%3E" />
   <title>NIGHTLINE — 3D Endless Runner</title>
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
       }
     }
   </script>
@@ -21,6 +22,9 @@
 <body>
   <div id="app">
     <canvas id="game-canvas" aria-label="Nightline 3D endless runner game"></canvas>
+
+    <!-- Subtle high-speed edge speed lines -->
+    <div id="speed-lines" class="speed-lines" aria-hidden="true"></div>
 
     <!-- Screen feedback flashes -->
     <div id="hit-flash" class="screen-flash" aria-hidden="true"></div>
@@ -46,6 +50,7 @@
             <span id="hud-distance">0</span><span class="unit">m</span>
           </div>
           <div id="hud-multiplier" class="multiplier-badge">x1</div>
+          <div id="hud-zone" class="zone-badge">RAIL YARD</div>
         </div>
       </div>
 
@@ -77,19 +82,38 @@
       </div>
     </header>
 
-    <!-- Active power-up timers -->
+    <!-- Active power-up timers with circular progress ring + bar -->
     <div id="powerup-hud" class="powerup-hud hidden" aria-live="polite">
       <div id="pu-magnet" class="powerup-chip hidden">
-        <span class="pu-dot pu-dot-magnet" aria-hidden="true"></span>
-        <span class="pu-name">MAGNET</span>
-        <div class="pu-bar"><div id="pu-magnet-fill" class="pu-fill pu-fill-magnet"></div></div>
+        <div class="pu-ring-wrap">
+          <svg class="pu-ring" viewBox="0 0 36 36" aria-hidden="true">
+            <circle class="pu-ring-bg" cx="18" cy="18" r="15"></circle>
+            <circle id="pu-magnet-ring" class="pu-ring-fg pu-ring-magnet" cx="18" cy="18" r="15" stroke-dasharray="94.25" stroke-dashoffset="0"></circle>
+          </svg>
+          <span class="pu-dot pu-dot-magnet" aria-hidden="true"></span>
+        </div>
+        <div class="pu-meta">
+          <span class="pu-name">MAGNET</span>
+          <div class="pu-bar"><div id="pu-magnet-fill" class="pu-fill pu-fill-magnet"></div></div>
+        </div>
       </div>
       <div id="pu-shield" class="powerup-chip hidden">
-        <span class="pu-dot pu-dot-shield" aria-hidden="true"></span>
-        <span class="pu-name">SHIELD</span>
-        <div class="pu-bar"><div id="pu-shield-fill" class="pu-fill pu-fill-shield"></div></div>
+        <div class="pu-ring-wrap">
+          <svg class="pu-ring" viewBox="0 0 36 36" aria-hidden="true">
+            <circle class="pu-ring-bg" cx="18" cy="18" r="15"></circle>
+            <circle id="pu-shield-ring" class="pu-ring-fg pu-ring-shield" cx="18" cy="18" r="15" stroke-dasharray="94.25" stroke-dashoffset="0"></circle>
+          </svg>
+          <span class="pu-dot pu-dot-shield" aria-hidden="true"></span>
+        </div>
+        <div class="pu-meta">
+          <span class="pu-name">SHIELD</span>
+          <div class="pu-bar"><div id="pu-shield-fill" class="pu-fill pu-fill-shield"></div></div>
+        </div>
       </div>
     </div>
+
+    <!-- Floating Near-Miss / Bonus callout -->
+    <div id="bonus-pop" class="bonus-pop hidden" aria-live="polite"></div>
 
     <!-- Title / Start Overlay -->
     <section id="overlay-menu" class="overlay">
@@ -104,7 +128,7 @@
         <div class="controls-hint">
           <span class="hint-chip">Swipe / Arrows</span>
           <span class="hint-chip">Up: Jump</span>
-          <span class="hint-chip">Down: Slide</span>
+          <span class="hint-chip">Down: Roll</span>
         </div>
       </div>
     </section>
@@ -149,7 +173,7 @@
       </div>
     </section>
 
-    <!-- Toast / Status message (e.g. GRAZED!, SHIELD SAVED!) -->
+    <!-- Toast / Status message -->
     <div id="toast" class="toast hidden" aria-live="assertive"></div>
   </div>
 

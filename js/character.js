@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CONFIG } from './config.js';
 
 export class RunnerCharacter {
@@ -8,7 +9,15 @@ export class RunnerCharacter {
     this.body = new THREE.Group();
     this.root.add(this.body);
 
-    // Articulated joints
+    // Optional external GLTF/GLB model support
+    this.gltfModel = null;
+    this.gltfMixer = null;
+    this.loader = new GLTFLoader();
+
+    // Articulated human fallback joints
+    this.humanGroup = new THREE.Group();
+    this.body.add(this.humanGroup);
+
     this.hip = new THREE.Group();
     this.torso = new THREE.Group();
     this.head = new THREE.Group();
@@ -23,173 +32,264 @@ export class RunnerCharacter {
 
     this.shieldMesh = null;
     this.runPhase = 0;
+    this.rollAngle = 0;
     this.lastStepSign = 1;
     this.bankAngle = 0;
     this.crashed = false;
     this.crashTimer = 0;
 
-    this._buildMesh();
+    this._buildSmoothHuman();
     this.scene.add(this.root);
   }
 
-  _buildMesh() {
-    const matJacket = new THREE.MeshStandardMaterial({
-      color: 0x1d2d44,
-      roughness: 0.62,
-      metalness: 0.12,
+  /**
+   * Optional hook to load a rigged human .glb runner model via GLTFLoader.
+   * Falls back seamlessly to the smooth capsule/cylinder human mesh if unavailable.
+   */
+  async loadExternalModel(url) {
+    try {
+      const gltf = await this.loader.loadAsync(url);
+      this.gltfModel = gltf.scene;
+      this.gltfModel.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = true;
+          child.receiveShadow = true;
+        }
+      });
+      this.gltfModel.rotation.y = Math.PI;
+      this.body.add(this.gltfModel);
+      this.humanGroup.visible = false;
+      if (gltf.animations && gltf.animations.length > 0) {
+        this.gltfMixer = new THREE.AnimationMixer(this.gltfModel);
+        this.gltfMixer.clipAction(gltf.animations[0]).play();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _buildSmoothHuman() {
+    // Realistic PBR fabric, skin, hair, and sneaker materials
+    const matHoodie = new THREE.MeshStandardMaterial({
+      color: 0xc2410c, // crisp athletic burnt-orange hoodie pops vividly against daytime blue sky
+      roughness: 0.82,
+      metalness: 0.04,
     });
-    const matTrim = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      emissive: 0xd97706,
-      emissiveIntensity: 0.35,
-      roughness: 0.35,
-      metalness: 0.25,
-    });
-    const matPants = new THREE.MeshStandardMaterial({
-      color: 0x181c24,
-      roughness: 0.78,
+    const matHoodieTrim = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.72,
       metalness: 0.08,
     });
-    const matSkin = new THREE.MeshStandardMaterial({
-      color: 0xc99372,
-      roughness: 0.65,
+    const matJeans = new THREE.MeshStandardMaterial({
+      color: 0x26384d, // dark indigo denim
+      roughness: 0.88,
       metalness: 0.02,
     });
-    const matShoe = new THREE.MeshStandardMaterial({
-      color: 0xe5e7eb,
-      roughness: 0.45,
-      metalness: 0.1,
+    const matSkin = new THREE.MeshStandardMaterial({
+      color: 0xd9a07d,
+      roughness: 0.56,
+      metalness: 0.02,
+    });
+    const matHair = new THREE.MeshStandardMaterial({
+      color: 0x261c15,
+      roughness: 0.68,
+      metalness: 0.08,
+    });
+    const matShoeUpper = new THREE.MeshStandardMaterial({
+      color: 0x1f2937,
+      roughness: 0.58,
+      metalness: 0.06,
+    });
+    const matShoeSole = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.48,
+      metalness: 0.05,
     });
     const matPack = new THREE.MeshStandardMaterial({
-      color: 0x2b303a,
-      roughness: 0.7,
-      metalness: 0.2,
+      color: 0x334155,
+      roughness: 0.66,
+      metalness: 0.14,
     });
-    const matGlowStrip = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const matZip = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.25,
+      metalness: 0.85,
+    });
 
-    // Hip root at standing height
-    this.hip.position.set(0, 0.92, 0);
-    this.body.add(this.hip);
+    // Pelvis / Hip joint (anatomical center of mass)
+    this.hip.position.set(0, 0.94, 0);
+    this.humanGroup.add(this.hip);
 
-    // Torso
-    this.torso.position.set(0, 0.05, 0);
+    const pelvis = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.12, 6, 12), matJeans);
+    pelvis.rotation.z = Math.PI / 2;
+    pelvis.position.y = 0.01;
+    pelvis.scale.set(0.82, 1.0, 0.78);
+    pelvis.castShadow = true;
+    this.hip.add(pelvis);
+
+    // Waist & Upper Torso
+    this.torso.position.set(0, 0.06, 0);
     this.hip.add(this.torso);
 
-    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.26), matJacket);
-    chest.position.y = 0.28;
-    chest.castShadow = true;
-    this.torso.add(chest);
+    const lowerTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.148, 0.26, 14), matHoodie);
+    lowerTorso.position.y = 0.15;
+    lowerTorso.scale.set(1.06, 1, 0.72);
+    lowerTorso.castShadow = true;
+    this.torso.add(lowerTorso);
 
-    // Reflective amber stripe across jacket back
-    const jacketStripe = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.07, 0.28), matTrim);
-    jacketStripe.position.y = 0.32;
-    this.torso.add(jacketStripe);
+    const upperChest = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.17, 8, 16), matHoodie);
+    upperChest.position.y = 0.37;
+    upperChest.scale.set(1.16, 1.0, 0.72);
+    upperChest.castShadow = true;
+    this.torso.add(upperChest);
 
-    // Backpack facing camera (+Z is behind player when running along -Z)
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 0.16), matPack);
-    pack.position.set(0, 0.29, 0.19);
+    // Hood collar folded neatly around upper back
+    const hoodCollar = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.048, 10, 18), matHoodieTrim);
+    hoodCollar.rotation.x = Math.PI / 2 - 0.28;
+    hoodCollar.position.set(0, 0.54, 0.05);
+    hoodCollar.castShadow = true;
+    this.torso.add(hoodCollar);
+
+    // Compact sleek runner backpack (facing camera along +Z)
+    const pack = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.18, 6, 12), matPack);
+    pack.scale.set(1.05, 1.0, 0.52);
+    pack.position.set(0, 0.34, 0.17);
     pack.castShadow = true;
     this.torso.add(pack);
 
-    // Glowing cyan runner strip on backpack
-    const packLight = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.03), matGlowStrip);
-    packLight.position.set(0, 0.38, 0.28);
-    this.torso.add(packLight);
+    const packZip = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.018, 0.02), matZip);
+    packZip.position.set(0, 0.42, 0.23);
+    this.torso.add(packZip);
 
-    // Head & hood/cap
-    this.head.position.set(0, 0.62, 0);
+    // Neck & Smooth Head
+    this.head.position.set(0, 0.56, 0);
     this.torso.add(this.head);
 
-    const skull = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.27, 0.26), matSkin);
-    skull.position.y = 0.14;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.064, 0.11, 12), matSkin);
+    neck.position.y = 0.04;
+    neck.castShadow = true;
+    this.head.add(neck);
+
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.125, 18, 16), matSkin);
+    skull.scale.set(0.92, 1.06, 0.98);
+    skull.position.y = 0.18;
     skull.castShadow = true;
     this.head.add(skull);
 
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.16, 0.31), matJacket);
-    hood.position.set(0, 0.24, 0.02);
-    hood.castShadow = true;
-    this.head.add(hood);
+    // Athletic sculpted hair cap
+    const hairCrown = new THREE.Mesh(new THREE.SphereGeometry(0.129, 18, 14), matHair);
+    hairCrown.scale.set(0.96, 0.9, 1.04);
+    hairCrown.position.set(0, 0.215, 0.022);
+    hairCrown.castShadow = true;
+    this.head.add(hairCrown);
 
-    const brim = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 0.14), matTrim);
-    brim.position.set(0, 0.21, -0.16);
-    this.head.add(brim);
+    // Ears
+    const earGeo = new THREE.SphereGeometry(0.026, 8, 8);
+    for (const side of [-1, 1]) {
+      const ear = new THREE.Mesh(earGeo, matSkin);
+      ear.position.set(side * 0.114, 0.17, 0.01);
+      ear.scale.set(0.55, 1.0, 0.8);
+      this.head.add(ear);
+    }
 
-    // Arms
-    this.leftArm.position.set(-0.3, 0.48, 0);
-    this.rightArm.position.set(0.3, 0.48, 0);
+    // Shoulders & Smooth Articulated Arms
+    this.leftArm.position.set(-0.245, 0.46, 0);
+    this.rightArm.position.set(0.245, 0.46, 0);
     this.torso.add(this.leftArm, this.rightArm);
 
-    const upperArmGeo = new THREE.BoxGeometry(0.14, 0.3, 0.14);
-    const forearmGeo = new THREE.BoxGeometry(0.12, 0.28, 0.12);
+    const buildArm = (armGroup, forearmGroup) => {
+      const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.072, 12, 10), matHoodie);
+      shoulder.castShadow = true;
+      armGroup.add(shoulder);
 
-    const lUpper = new THREE.Mesh(upperArmGeo, matJacket);
-    lUpper.position.y = -0.13;
-    lUpper.castShadow = true;
-    this.leftArm.add(lUpper);
-    this.leftForearm.position.set(0, -0.27, 0);
-    this.leftArm.add(this.leftForearm);
-    const lFore = new THREE.Mesh(forearmGeo, matTrim);
-    lFore.position.y = -0.12;
-    lFore.castShadow = true;
-    this.leftForearm.add(lFore);
+      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.19, 6, 12), matHoodie);
+      upper.position.y = -0.14;
+      upper.castShadow = true;
+      armGroup.add(upper);
 
-    const rUpper = new THREE.Mesh(upperArmGeo, matJacket);
-    rUpper.position.y = -0.13;
-    rUpper.castShadow = true;
-    this.rightArm.add(rUpper);
-    this.rightForearm.position.set(0, -0.27, 0);
-    this.rightArm.add(this.rightForearm);
-    const rFore = new THREE.Mesh(forearmGeo, matTrim);
-    rFore.position.y = -0.12;
-    rFore.castShadow = true;
-    this.rightForearm.add(rFore);
+      forearmGroup.position.set(0, -0.27, 0);
+      armGroup.add(forearmGroup);
 
-    // Legs
-    this.leftLeg.position.set(-0.13, 0, 0);
-    this.rightLeg.position.set(0.13, 0, 0);
+      const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), matHoodieTrim);
+      forearmGroup.add(elbow);
+
+      const lower = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.17, 6, 12), matHoodieTrim);
+      lower.position.y = -0.12;
+      lower.castShadow = true;
+      forearmGroup.add(lower);
+
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 10), matSkin);
+      hand.scale.set(0.85, 1.1, 0.72);
+      hand.position.y = -0.25;
+      hand.castShadow = true;
+      forearmGroup.add(hand);
+    };
+
+    buildArm(this.leftArm, this.leftForearm);
+    buildArm(this.rightArm, this.rightForearm);
+
+    // Smooth Articulated Legs & Detailed Running Sneakers
+    this.leftLeg.position.set(-0.105, -0.02, 0);
+    this.rightLeg.position.set(0.105, -0.02, 0);
     this.hip.add(this.leftLeg, this.rightLeg);
 
-    const thighGeo = new THREE.BoxGeometry(0.17, 0.42, 0.17);
-    const shinGeo = new THREE.BoxGeometry(0.14, 0.39, 0.14);
-    const shoeGeo = new THREE.BoxGeometry(0.17, 0.11, 0.3);
+    const buildLeg = (legGroup, shinGroup) => {
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.082, 0.27, 8, 12), matJeans);
+      thigh.position.y = -0.2;
+      thigh.castShadow = true;
+      legGroup.add(thigh);
 
-    const lThigh = new THREE.Mesh(thighGeo, matPants);
-    lThigh.position.y = -0.2;
-    lThigh.castShadow = true;
-    this.leftLeg.add(lThigh);
-    this.leftShin.position.set(0, -0.4, 0);
-    this.leftLeg.add(this.leftShin);
-    const lShinMesh = new THREE.Mesh(shinGeo, matPants);
-    lShinMesh.position.y = -0.18;
-    lShinMesh.castShadow = true;
-    this.leftShin.add(lShinMesh);
-    const lShoe = new THREE.Mesh(shoeGeo, matShoe);
-    lShoe.position.set(0, -0.39, -0.05);
-    lShoe.castShadow = true;
-    this.leftShin.add(lShoe);
+      shinGroup.position.set(0, -0.4, 0);
+      legGroup.add(shinGroup);
 
-    const rThigh = new THREE.Mesh(thighGeo, matPants);
-    rThigh.position.y = -0.2;
-    rThigh.castShadow = true;
-    this.rightLeg.add(rThigh);
-    this.rightShin.position.set(0, -0.4, 0);
-    this.rightLeg.add(this.rightShin);
-    const rShinMesh = new THREE.Mesh(shinGeo, matPants);
-    rShinMesh.position.y = -0.18;
-    rShinMesh.castShadow = true;
-    this.rightShin.add(rShinMesh);
-    const rShoe = new THREE.Mesh(shoeGeo, matShoe);
-    rShoe.position.set(0, -0.39, -0.05);
-    rShoe.castShadow = true;
-    this.rightShin.add(rShoe);
+      const knee = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 10), matJeans);
+      shinGroup.add(knee);
 
-    // Translucent emerald/cyan shield bubble
-    const shieldGeo = new THREE.IcosahedronGeometry(1.12, 1);
+      const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.064, 0.25, 8, 12), matJeans);
+      calf.position.y = -0.19;
+      calf.castShadow = true;
+      shinGroup.add(calf);
+
+      // Ankle cuff
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.054, 0.045, 12), matShoeSole);
+      cuff.position.y = -0.35;
+      shinGroup.add(cuff);
+
+      // Running sneaker (sole + sculpted upper + toe cap)
+      const shoeGroup = new THREE.Group();
+      shoeGroup.position.set(0, -0.41, -0.05);
+      const sole = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.14, 6, 10), matShoeSole);
+      sole.rotation.x = Math.PI / 2;
+      sole.scale.set(1.0, 1.0, 0.45);
+      sole.castShadow = true;
+      shoeGroup.add(sole);
+
+      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.054, 0.12, 6, 10), matShoeUpper);
+      upper.rotation.x = Math.PI / 2;
+      upper.position.set(0, 0.032, 0.008);
+      upper.scale.set(0.95, 0.95, 0.62);
+      upper.castShadow = true;
+      shoeGroup.add(upper);
+
+      const toe = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), matShoeSole);
+      toe.position.set(0, 0.025, -0.095);
+      toe.scale.set(1.0, 0.55, 1.1);
+      shoeGroup.add(toe);
+
+      shinGroup.add(shoeGroup);
+    };
+
+    buildLeg(this.leftLeg, this.leftShin);
+    buildLeg(this.rightLeg, this.rightShin);
+
+    // Translucent emerald/cyan energy shield aura
+    const shieldGeo = new THREE.IcosahedronGeometry(1.12, 2);
     const shieldMat = new THREE.MeshBasicMaterial({
-      color: 0x34d399,
+      color: 0x10b981,
       wireframe: true,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.42,
     });
     this.shieldMesh = new THREE.Mesh(shieldGeo, shieldMat);
     this.shieldMesh.position.y = 0.95;
@@ -215,7 +315,7 @@ export class RunnerCharacter {
     this.root.position.set(0, 0, 0);
     this.body.rotation.set(0, 0, 0);
     this.body.position.set(0, 0, 0);
-    this.hip.position.set(0, 0.92, 0);
+    this.hip.position.set(0, 0.94, 0);
     this.hip.rotation.set(0, 0, 0);
     this.torso.rotation.set(0, 0, 0);
     this.leftArm.rotation.set(0, 0, 0);
@@ -225,6 +325,7 @@ export class RunnerCharacter {
     this.leftShin.rotation.set(0, 0, 0);
     this.rightShin.rotation.set(0, 0, 0);
     this.runPhase = 0;
+    this.rollAngle = 0;
     this.bankAngle = 0;
     this.crashed = false;
     this.crashTimer = 0;
@@ -232,12 +333,16 @@ export class RunnerCharacter {
   }
 
   update(dt, state) {
+    if (this.gltfMixer) {
+      this.gltfMixer.update(dt * (state.speed ? Math.max(0.8, state.speed / CONFIG.BASE_SPEED) : 0.6));
+    }
+
     // Shield aura spin & pulse
     if (state.shieldTimer > 0) {
       this.shieldMesh.visible = true;
       this.shieldMesh.rotation.y += dt * 1.9;
-      this.shieldMesh.rotation.x += dt * 0.7;
-      const pulse = 1 + Math.sin(performance.now() * 0.01) * 0.05;
+      this.shieldMesh.rotation.x += dt * 0.6;
+      const pulse = 1 + Math.sin(performance.now() * 0.01) * 0.045;
       this.shieldMesh.scale.setScalar(pulse);
     } else {
       this.shieldMesh.visible = false;
@@ -248,89 +353,96 @@ export class RunnerCharacter {
       const t = Math.min(1, this.crashTimer * 3.8);
       this.body.rotation.x = THREE.MathUtils.lerp(0, -1.42, t);
       this.body.position.y = THREE.MathUtils.lerp(0, -0.35, t);
-      this.body.position.z = THREE.MathUtils.lerp(0, 0.6, t);
+      this.body.position.z = THREE.MathUtils.lerp(0, 0.58, t);
       return;
     }
 
-    // Smooth bank/lean during lane switch
-    const targetBank = THREE.MathUtils.clamp(-state.laneVelX * 0.055, -0.42, 0.42);
+    // Smooth bank/lean during lane switches
+    const targetBank = THREE.MathUtils.clamp(-state.laneVelX * 0.052, -0.4, 0.4);
     this.bankAngle = THREE.MathUtils.lerp(this.bankAngle, targetBank, Math.min(1, dt * 14));
     this.body.rotation.z = this.bankAngle;
-    this.body.rotation.y = this.bankAngle * 0.35;
+    this.body.rotation.y = this.bankAngle * 0.3;
 
     if (state.mode === 'menu') {
-      // Idle confident crouch breathing on title screen
-      const breath = Math.sin(performance.now() * 0.0025);
-      this.hip.position.y = 0.91 + breath * 0.025;
-      this.torso.rotation.x = 0.14;
-      this.leftArm.rotation.x = 0.15 + breath * 0.04;
-      this.rightArm.rotation.x = -0.15 - breath * 0.04;
+      const breath = Math.sin(performance.now() * 0.0026);
+      this.hip.position.y = 0.92 + breath * 0.018;
+      this.hip.rotation.x = 0;
+      this.torso.rotation.set(0.12, 0, 0);
+      this.leftArm.rotation.set(0.12 + breath * 0.04, 0, 0.14);
+      this.rightArm.rotation.set(-0.08 - breath * 0.04, 0, -0.14);
+      this.leftForearm.rotation.x = 0.42;
+      this.rightForearm.rotation.x = 0.42;
       this.leftLeg.rotation.x = 0.08;
-      this.rightLeg.rotation.x = -0.08;
-      this.leftShin.rotation.x = -0.15;
-      this.rightShin.rotation.x = -0.15;
+      this.rightLeg.rotation.x = -0.06;
+      this.leftShin.rotation.x = -0.14;
+      this.rightShin.rotation.x = -0.14;
       return;
     }
 
     if (state.isSliding) {
-      // Low athletic slide posture
-      this.hip.position.y = THREE.MathUtils.lerp(this.hip.position.y, 0.34, Math.min(1, dt * 22));
-      this.torso.rotation.x = THREE.MathUtils.lerp(this.torso.rotation.x, -0.95, Math.min(1, dt * 20));
-      this.leftLeg.rotation.x = 1.25;
-      this.rightLeg.rotation.x = 1.05;
-      this.leftShin.rotation.x = -0.35;
-      this.rightShin.rotation.x = -0.95;
-      this.leftArm.rotation.x = -0.75;
-      this.rightArm.rotation.x = 0.55;
-      this.leftForearm.rotation.x = 0.4;
-      this.rightForearm.rotation.x = 0.4;
+      // Smooth athletic forward tuck roll!
+      this.rollAngle += dt * 10.5;
+      this.hip.position.y = THREE.MathUtils.lerp(this.hip.position.y, 0.44, Math.min(1, dt * 20));
+      this.hip.rotation.x = -this.rollAngle;
+      this.torso.rotation.set(0.65, 0, 0);
+      this.leftLeg.rotation.x = 1.4;
+      this.rightLeg.rotation.x = 1.4;
+      this.leftShin.rotation.x = -1.65;
+      this.rightShin.rotation.x = -1.65;
+      this.leftArm.rotation.x = 1.15;
+      this.rightArm.rotation.x = 1.15;
+      this.leftForearm.rotation.x = 1.2;
+      this.rightForearm.rotation.x = 1.2;
       return;
+    } else {
+      // Smoothly unwind roll angle back to upright
+      this.rollAngle = 0;
+      this.hip.rotation.x = THREE.MathUtils.lerp(this.hip.rotation.x, 0, Math.min(1, dt * 18));
     }
 
     if (!state.isGrounded) {
-      // Dynamic mid-air jump tuck
       const rise = state.velY > 0;
-      this.hip.position.y = THREE.MathUtils.lerp(this.hip.position.y, 0.92, Math.min(1, dt * 14));
-      this.torso.rotation.x = THREE.MathUtils.lerp(this.torso.rotation.x, rise ? 0.25 : 0.08, Math.min(1, dt * 10));
-      this.leftLeg.rotation.x = rise ? 0.9 : 0.35;
-      this.rightLeg.rotation.x = rise ? -0.45 : -0.25;
-      this.leftShin.rotation.x = rise ? -1.1 : -0.5;
-      this.rightShin.rotation.x = rise ? -0.55 : -0.25;
-      this.leftArm.rotation.x = rise ? -0.95 : -0.4;
-      this.rightArm.rotation.x = rise ? 0.75 : 0.35;
-      this.leftForearm.rotation.x = 0.6;
-      this.rightForearm.rotation.x = 0.6;
+      this.hip.position.y = THREE.MathUtils.lerp(this.hip.position.y, 0.94, Math.min(1, dt * 14));
+      this.torso.rotation.x = THREE.MathUtils.lerp(this.torso.rotation.x, rise ? 0.24 : 0.1, Math.min(1, dt * 10));
+      this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, rise ? 0.92 : 0.34, Math.min(1, dt * 12));
+      this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, rise ? -0.45 : -0.24, Math.min(1, dt * 12));
+      this.leftShin.rotation.x = THREE.MathUtils.lerp(this.leftShin.rotation.x, rise ? -1.12 : -0.48, Math.min(1, dt * 12));
+      this.rightShin.rotation.x = THREE.MathUtils.lerp(this.rightShin.rotation.x, rise ? -0.45 : -0.22, Math.min(1, dt * 12));
+      this.leftArm.rotation.set(rise ? -0.92 : -0.35, 0, 0.18);
+      this.rightArm.rotation.set(rise ? 0.72 : 0.32, 0, -0.18);
+      this.leftForearm.rotation.x = 0.72;
+      this.rightForearm.rotation.x = 0.72;
       return;
     }
 
-    // Running cycle scaled to ground speed
-    const freq = 9.5 + (state.speed / CONFIG.MAX_SPEED) * 6.5;
+    // Fluid natural running cycle scaled to speed
+    const freq = 9.2 + (state.speed / CONFIG.MAX_SPEED) * 6.8;
     this.runPhase += dt * freq;
     const s = Math.sin(this.runPhase);
     const c = Math.cos(this.runPhase);
 
-    // Fire footstep audio callback on alternating zero-crossings
     const stepSign = s >= 0 ? 1 : -1;
     if (stepSign !== this.lastStepSign) {
       this.lastStepSign = stepSign;
       if (state.onFootstep) state.onFootstep();
     }
 
-    // Stumble wobble if recently grazed
-    const stumbleShake = state.stumbleTimer > 0 ? Math.sin(performance.now() * 0.04) * 0.09 : 0;
+    // Stumble wobble when recovering from a graze
+    const stumbleTilt = state.stumbleTimer > 0 ? Math.sin(performance.now() * 0.036) * 0.18 : 0;
 
-    this.hip.position.y = 0.92 + Math.abs(c) * 0.095;
-    this.torso.rotation.x = 0.24 + Math.abs(s) * 0.04;
-    this.torso.rotation.y = s * 0.14 + stumbleShake;
+    this.hip.position.y = 0.94 + Math.abs(c) * 0.088;
+    this.torso.rotation.x = 0.22 + Math.abs(s) * 0.035;
+    this.torso.rotation.y = s * 0.16;
+    this.torso.rotation.z = stumbleTilt;
 
-    this.leftLeg.rotation.x = s * 0.88;
-    this.rightLeg.rotation.x = -s * 0.88;
-    this.leftShin.rotation.x = Math.min(0, -c * 0.95 - 0.15);
-    this.rightShin.rotation.x = Math.min(0, c * 0.95 - 0.15);
+    this.leftLeg.rotation.x = s * 0.86;
+    this.rightLeg.rotation.x = -s * 0.86;
+    this.leftShin.rotation.x = Math.min(0, -c * 0.98 - 0.14);
+    this.rightShin.rotation.x = Math.min(0, c * 0.98 - 0.14);
 
-    this.leftArm.rotation.x = -s * 0.82;
-    this.rightArm.rotation.x = s * 0.82;
-    this.leftForearm.rotation.x = 0.65 + Math.max(0, -s * 0.35);
-    this.rightForearm.rotation.x = 0.65 + Math.max(0, s * 0.35);
+    this.leftArm.rotation.set(-s * 0.78, 0, 0.12);
+    this.rightArm.rotation.set(s * 0.78, 0, -0.12);
+    this.leftForearm.rotation.x = 0.78 + Math.max(0, -s * 0.35);
+    this.rightForearm.rotation.x = 0.78 + Math.max(0, s * 0.35);
   }
 }

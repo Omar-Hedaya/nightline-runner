@@ -1,5 +1,7 @@
 import { CONFIG } from './config.js';
 
+const RING_CIRCUMFERENCE = 94.25; // 2 * PI * 15
+
 export class UIManager {
   constructor(callbacks) {
     this.callbacks = callbacks;
@@ -8,13 +10,17 @@ export class UIManager {
     this.hudScore = document.getElementById('hud-score');
     this.hudDistance = document.getElementById('hud-distance');
     this.hudMultiplier = document.getElementById('hud-multiplier');
+    this.hudZone = document.getElementById('hud-zone');
     this.hudCoins = document.getElementById('hud-coins');
+    this.speedLines = document.getElementById('speed-lines');
 
     this.powerupHud = document.getElementById('powerup-hud');
     this.puMagnet = document.getElementById('pu-magnet');
     this.puMagnetFill = document.getElementById('pu-magnet-fill');
+    this.puMagnetRing = document.getElementById('pu-magnet-ring');
     this.puShield = document.getElementById('pu-shield');
     this.puShieldFill = document.getElementById('pu-shield-fill');
+    this.puShieldRing = document.getElementById('pu-shield-ring');
 
     this.overlayMenu = document.getElementById('overlay-menu');
     this.overlayPause = document.getElementById('overlay-pause');
@@ -30,6 +36,7 @@ export class UIManager {
     this.hitFlash = document.getElementById('hit-flash');
     this.shieldFlash = document.getElementById('shield-flash');
     this.stumbleVignette = document.getElementById('stumble-vignette');
+    this.bonusPop = document.getElementById('bonus-pop');
     this.toast = document.getElementById('toast');
     this.laneWarnings = Array.from(document.querySelectorAll('.lane-warn'));
 
@@ -37,6 +44,7 @@ export class UIManager {
     this.iconSoundOff = document.getElementById('icon-sound-off');
 
     this.toastTimeout = null;
+    this.bonusTimeout = null;
     this.highScore = this._loadHighScore();
     this.menuBest.textContent = this.highScore.toLocaleString();
 
@@ -65,7 +73,7 @@ export class UIManager {
     try {
       localStorage.setItem(CONFIG.STORAGE_KEY, String(score));
     } catch {
-      // ignore storage quota/privacy errors
+      // ignore storage errors
     }
   }
 
@@ -77,12 +85,28 @@ export class UIManager {
     this.powerupHud.classList.toggle('hidden', mode !== 'playing');
     if (mode !== 'playing') {
       this.setLaneWarnings([false, false, false]);
+      this.speedLines.style.opacity = '0';
     }
   }
 
   setMuted(muted) {
     this.iconSoundOn.classList.toggle('hidden', muted);
     this.iconSoundOff.classList.toggle('hidden', !muted);
+  }
+
+  setZoneName(name) {
+    if (this.hudZone) {
+      this.hudZone.textContent = name;
+    }
+  }
+
+  updateSpeedLines(speedRatio) {
+    const opacity = speedRatio > 0.35 ? Math.min(0.6, (speedRatio - 0.35) * 0.92) : 0;
+    this.speedLines.style.opacity = opacity.toFixed(2);
+    if (opacity > 0.01) {
+      const scale = 1.0 + Math.sin(performance.now() * 0.018) * 0.025;
+      this.speedLines.style.transform = `scale(${scale.toFixed(3)})`;
+    }
   }
 
   updateHUD({ score, distance, coins, multiplier, magnetTimer, shieldTimer, stumbleTimer }) {
@@ -96,10 +120,14 @@ export class UIManager {
     this.puMagnet.classList.toggle('hidden', !showMagnet);
     this.puShield.classList.toggle('hidden', !showShield);
     if (showMagnet) {
-      this.puMagnetFill.style.transform = `scaleX(${Math.max(0, magnetTimer / CONFIG.MAGNET_DURATION)})`;
+      const pct = Math.max(0, Math.min(1, magnetTimer / CONFIG.MAGNET_DURATION));
+      this.puMagnetFill.style.transform = `scaleX(${pct})`;
+      this.puMagnetRing.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - pct));
     }
     if (showShield) {
-      this.puShieldFill.style.transform = `scaleX(${Math.max(0, shieldTimer / CONFIG.SHIELD_DURATION)})`;
+      const pct = Math.max(0, Math.min(1, shieldTimer / CONFIG.SHIELD_DURATION));
+      this.puShieldFill.style.transform = `scaleX(${pct})`;
+      this.puShieldRing.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - pct));
     }
 
     this.stumbleVignette.classList.toggle('active', stumbleTimer > 0);
@@ -125,13 +153,26 @@ export class UIManager {
     }, 180);
   }
 
+  showBonusPop(text) {
+    this.bonusPop.textContent = text;
+    this.bonusPop.classList.remove('hidden');
+    // Restart animation cleanly
+    this.bonusPop.style.animation = 'none';
+    void this.bonusPop.offsetWidth;
+    this.bonusPop.style.animation = '';
+    if (this.bonusTimeout) clearTimeout(this.bonusTimeout);
+    this.bonusTimeout = setTimeout(() => {
+      this.bonusPop.classList.add('hidden');
+    }, 950);
+  }
+
   showToast(message) {
     this.toast.textContent = message;
     this.toast.classList.remove('hidden');
     if (this.toastTimeout) clearTimeout(this.toastTimeout);
     this.toastTimeout = setTimeout(() => {
       this.toast.classList.add('hidden');
-    }, 1150);
+    }, 1250);
   }
 
   showGameOver({ score, distance, coins }) {

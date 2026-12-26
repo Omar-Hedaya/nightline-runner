@@ -22,7 +22,7 @@ class NightlineGame {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(CONFIG.FOG_COLOR);
@@ -35,13 +35,13 @@ class NightlineGame {
       360
     );
 
-    // Core lighting rig
-    this._setupLights();
+    // Daytime lighting rig
+    this.lighting = this._setupLights();
 
-    // Subsystems
+    // Subsystems (EnvironmentManager generates PMREM sky reflections onto scene.environment)
     this.textures = createProceduralTextures(this.renderer);
     this.sound = new SoundEngine();
-    this.env = new EnvironmentManager(this.scene, this.textures);
+    this.env = new EnvironmentManager(this.scene, this.renderer, this.textures);
     this.character = new RunnerCharacter(this.scene);
     this.obstacles = new ObstacleManager(this.scene, this.textures);
 
@@ -63,7 +63,7 @@ class NightlineGame {
     });
 
     // Game state
-    this.mode = 'menu'; // 'menu' | 'playing' | 'paused' | 'gameover'
+    this.mode = 'menu';
     this.currentLane = 1;
     this.prevLane = 1;
     this.laneX = 0;
@@ -73,7 +73,9 @@ class NightlineGame {
     this.velY = 0;
     this.isGrounded = true;
     this.isSliding = false;
+    this.fastFalling = false;
     this.slideTimer = 0;
+    this.dustTick = 0;
     this.speed = CONFIG.BASE_SPEED;
     this.distance = 0;
     this.score = 0;
@@ -90,7 +92,6 @@ class NightlineGame {
     this.lastFrameTime = performance.now();
     this.menuOrbitTime = 0;
 
-    // Warm up camera look
     this.camera.position.set(0, CONFIG.CAM_HEIGHT, CONFIG.CAM_DISTANCE);
     this.camera.lookAt(0, 1.5, -CONFIG.CAM_LOOK_AHEAD);
 
@@ -100,30 +101,32 @@ class NightlineGame {
   }
 
   _setupLights() {
-    // Cool dusk sky vs warm wet-ground bounce
-    const hemi = new THREE.HemisphereLight(0x7ca2d4, 0x3b2c25, 0.95);
+    // Natural bright daytime sky / warm gravel ground hemisphere fill
+    const hemi = new THREE.HemisphereLight(0x9bd0ff, 0x8a7d6c, 1.05);
     this.scene.add(hemi);
 
-    // Moonlight / twilight key light with soft PCF shadows
-    this.dirLight = new THREE.DirectionalLight(0xc2d8ff, 1.35);
-    this.dirLight.position.set(-14, 24, 16);
-    this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.set(1024, 1024);
-    this.dirLight.shadow.camera.near = 2;
-    this.dirLight.shadow.camera.far = 90;
+    // Warm crisp sunlight casting soft PCF shadows
+    const dirLight = new THREE.DirectionalLight(0xfff1d6, 2.35);
+    dirLight.position.set(16, 28, 18);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    dirLight.shadow.camera.near = 2;
+    dirLight.shadow.camera.far = 90;
     const d = 18;
-    this.dirLight.shadow.camera.left = -d;
-    this.dirLight.shadow.camera.right = d;
-    this.dirLight.shadow.camera.top = d;
-    this.dirLight.shadow.camera.bottom = -d;
-    this.dirLight.shadow.bias = -0.0005;
-    this.scene.add(this.dirLight);
-    this.scene.add(this.dirLight.target);
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    dirLight.shadow.bias = -0.0005;
+    this.scene.add(dirLight);
+    this.scene.add(dirLight.target);
 
-    // Subtle warm sodium rim light from behind player horizon
-    const rim = new THREE.DirectionalLight(0xffb470, 0.45);
-    rim.position.set(12, 8, -32);
+    // Subtle cool sky rim fill from opposite horizon
+    const rim = new THREE.DirectionalLight(0xbae6fd, 0.55);
+    rim.position.set(-14, 12, -28);
     this.scene.add(rim);
+
+    return { hemi, dirLight, rim };
   }
 
   _onResize() {
@@ -147,7 +150,9 @@ class NightlineGame {
     this.velY = 0;
     this.isGrounded = true;
     this.isSliding = false;
+    this.fastFalling = false;
     this.slideTimer = 0;
+    this.dustTick = 0;
     this.speed = CONFIG.BASE_SPEED;
     this.distance = 0;
     this.score = 0;
@@ -163,6 +168,7 @@ class NightlineGame {
     this.env.reset();
     this.character.reset();
     this.obstacles.reset();
+    this.ui.setZoneName('RAIL YARD');
     this.ui.setMode('playing');
     this.ui.setLaneWarnings([false, false, false]);
     this.ui.updateHUD(this);
@@ -212,8 +218,10 @@ class NightlineGame {
     if (this.isGrounded) {
       this.isGrounded = false;
       this.isSliding = false;
+      this.fastFalling = false;
       this.slideTimer = 0;
       this.velY = CONFIG.JUMP_VELOCITY;
+      this.env.spawnDustBurst(this.laneX, 0, this.playerZ, 5, 0.9);
       this.sound.playJump();
     }
   }
@@ -222,22 +230,24 @@ class NightlineGame {
     if (this.mode !== 'playing') return;
     this.sound.unlock();
     if (!this.isGrounded) {
-      // Fast-fall slam straight into a slide
-      this.velY = Math.min(this.velY, -22);
+      // Fast-fall slam straight into a forward roll
+      this.velY = Math.min(this.velY, -26);
+      this.fastFalling = true;
     }
     this.isSliding = true;
     this.slideTimer = CONFIG.SLIDE_DURATION;
+    this.env.spawnDustBurst(this.laneX, 0, this.playerZ, 5, 0.85);
     this.sound.playSlide();
   }
 
   _handleCollision(obj) {
     if (this.invulnTimer > 0) return;
 
-    // Speed Shield absorbs a direct hit!
+    // Shield absorbs 1 direct crash
     if (this.shieldTimer > 0) {
       this.shieldTimer = 0;
       this.invulnTimer = 0.85;
-      this.cameraShake = 0.55;
+      this.cameraShake = 0.58;
       this.sound.playShieldBreak();
       this.ui.flashShield();
       this.ui.showToast('SHIELD SAVED!');
@@ -245,29 +255,31 @@ class NightlineGame {
       return;
     }
 
-    // Fair side-graze detection against trains: push back & stumble warning
-    const isTrainSideGraze =
-      obj.type === 'train' &&
-      Math.abs(this.laneX - obj.mesh.position.x) > obj.width * 0.34 &&
-      this.playerZ < obj.mesh.position.z + obj.length * 0.45 &&
-      this.playerZ > obj.mesh.position.z - obj.length * 0.45;
+    // Stumble Recovery: side-grazing a train OR barrier triggers a stumble warning (3s window)
+    const isSideGraze =
+      (obj.type === 'train' &&
+        Math.abs(this.laneX - obj.mesh.position.x) > obj.width * 0.3 &&
+        this.playerZ < obj.mesh.position.z + obj.length * 0.48 &&
+        this.playerZ > obj.mesh.position.z - obj.length * 0.48) ||
+      (obj.type === 'barrier' && Math.abs(this.laneX - obj.mesh.position.x) > 0.72);
 
-    if (isTrainSideGraze && this.stumbleTimer <= 0) {
+    if (isSideGraze && this.stumbleTimer <= 0) {
       this.stumbleTimer = CONFIG.STUMBLE_WINDOW;
       this.invulnTimer = 0.65;
       this.currentLane = this.prevLane;
       this.speed = Math.max(CONFIG.BASE_SPEED, this.speed * 0.84);
-      this.cameraShake = 0.42;
+      this.cameraShake = 0.46;
       this.sound.playStumble();
       this.ui.flashHit();
-      this.ui.showToast('GRAZED! WATCH OUT');
+      this.ui.showToast('STUMBLED! WATCH OUT');
       return;
     }
 
-    // Direct hit ends the run
+    // Direct hit (or second hit within 3s stumble window) ends the run
     this.mode = 'gameover';
     this.cameraShake = 0.95;
     this.character.triggerCrash();
+    this.env.spawnDustBurst(this.laneX, 0, this.playerZ, 12, 1.35);
     this.sound.playCrash();
     this.ui.flashHit();
     this.ui.showGameOver({
@@ -278,49 +290,56 @@ class NightlineGame {
   }
 
   _updatePlaying(dt) {
-    // Smooth speed escalation
     this.speed = Math.min(CONFIG.MAX_SPEED, this.speed + CONFIG.SPEED_ACCEL * dt);
     const stepZ = this.speed * dt;
     this.playerZ -= stepZ;
     this.distance += stepZ;
 
-    // Escalating distance multiplier (x1 up to x5)
     this.multiplier = Math.min(5, 1 + Math.floor(this.distance / 250));
     this.score += stepZ * CONFIG.DISTANCE_SCORE_RATE * this.multiplier;
 
-    // Timers
     if (this.magnetTimer > 0) this.magnetTimer = Math.max(0, this.magnetTimer - dt);
     if (this.shieldTimer > 0) this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     if (this.stumbleTimer > 0) this.stumbleTimer = Math.max(0, this.stumbleTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
 
-    // Smooth horizontal lane transition with velocity for banking
     const targetX = CONFIG.LANE_POSITIONS[this.currentLane];
     const prevX = this.laneX;
     this.laneX = THREE.MathUtils.lerp(this.laneX, targetX, Math.min(1, dt * CONFIG.LANE_SWITCH_SPEED));
     this.laneVelX = (this.laneX - prevX) / Math.max(dt, 0.001);
 
-    // Vertical jump & fast-fall gravity
+    // Jump & fast-fall gravity with landing impact dust burst
     if (!this.isGrounded) {
       const grav = this.velY > 0 ? CONFIG.GRAVITY : CONFIG.FAST_FALL_GRAVITY;
       this.velY -= grav * dt;
       this.playerY += this.velY * dt;
       if (this.playerY <= 0) {
         this.playerY = 0;
+        const heavy = this.fastFalling || this.velY < -18;
         this.velY = 0;
         this.isGrounded = true;
+        this.fastFalling = false;
+        this.env.spawnDustBurst(this.laneX, 0, this.playerZ, heavy ? 11 : 6, heavy ? 1.25 : 0.9);
+        this.sound.playLand(heavy);
+        if (heavy) this.cameraShake = Math.max(this.cameraShake, 0.24);
       }
     }
 
-    // Slide timer
+    // Slide / roll timer + rolling dust puff trail
     if (this.isSliding) {
       this.slideTimer -= dt;
+      if (this.isGrounded) {
+        this.dustTick += dt;
+        if (this.dustTick > 0.075) {
+          this.dustTick = 0;
+          this.env.spawnDustBurst(this.laneX, 0, this.playerZ + 0.2, 2, 0.65);
+        }
+      }
       if (this.slideTimer <= 0) {
         this.isSliding = false;
       }
     }
 
-    // Update character transform & procedural animation
     this.character.root.position.set(this.laneX, this.playerY, this.playerZ);
     this.character.update(dt, {
       mode: 'playing',
@@ -339,25 +358,35 @@ class NightlineGame {
       },
     });
 
-    // Update environment chunks, sky, skyline & rain
-    this.env.update(dt, this.playerZ);
+    // Update environment chunks, PMREM lighting & dynamic 400m zones
+    this.env.update(dt, this.playerZ, this.distance, this.lighting, (zoneName) => {
+      this.ui.setZoneName(zoneName);
+      this.ui.showToast(`ENTERING ${zoneName}`);
+    });
 
-    // Keep directional shadow frustum locked near the runner for razor-sharp shadows
-    this.dirLight.position.set(this.laneX - 14, 24, this.playerZ + 14);
-    this.dirLight.target.position.set(this.laneX, 0, this.playerZ - 14);
+    // Keep sunlight shadow frustum locked near runner
+    this.lighting.dirLight.position.set(this.laneX + 16, 28, this.playerZ + 18);
+    this.lighting.dirLight.target.position.set(this.laneX, 0, this.playerZ - 14);
 
-    // Update pooled obstacles, oncoming trains & coins
+    // Update obstacles, headlight SpotLight reflection, and Near-Miss Bonus detection
+    const inTunnel = this.env.activeZoneIndex === 2;
     const warnings = this.obstacles.update(
       dt,
       this.playerZ,
       this.character.root.position,
       this.distance,
       this.magnetTimer > 0,
-      () => this.sound.playTrainHorn()
+      inTunnel,
+      () => this.sound.playTrainHorn(),
+      () => {
+        this.score += CONFIG.NEAR_MISS_BONUS;
+        this.cameraShake = Math.max(this.cameraShake, 0.22);
+        this.sound.playNearMiss();
+        this.ui.showBonusPop(`+${CONFIG.NEAR_MISS_BONUS} NEAR MISS`);
+      }
     );
     this.ui.setLaneWarnings(warnings);
 
-    // Collections
     this.obstacles.checkCollections(
       this.character.root.position,
       () => {
@@ -369,7 +398,7 @@ class NightlineGame {
         this.sound.playPowerup();
         if (kind === 'magnet') {
           this.magnetTimer = CONFIG.MAGNET_DURATION;
-          this.ui.showToast('COIN MAGNET');
+          this.ui.showToast('COIN MAGNET • 10s');
         } else {
           this.shieldTimer = CONFIG.SHIELD_DURATION;
           this.ui.showToast('SPEED SHIELD');
@@ -377,28 +406,29 @@ class NightlineGame {
       }
     );
 
-    // Box3 Collision Detection
     this.character.getHitbox(this.playerBox, this.isSliding);
     const col = this.obstacles.checkCollisions(this.playerBox);
     if (col.hit) {
       this._handleCollision(col.obj);
     }
 
-    // Dynamic third-person follow camera (head-bob, FOV boost, shake)
+    // Dynamic follow camera (head-bob, FOV boost, shake) + edge speed lines
     const speedRatio = (this.speed - CONFIG.BASE_SPEED) / (CONFIG.MAX_SPEED - CONFIG.BASE_SPEED);
+    this.ui.updateSpeedLines(speedRatio);
+
     const targetFov = THREE.MathUtils.lerp(CONFIG.CAM_BASE_FOV, CONFIG.CAM_MAX_FOV, speedRatio);
     this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 4.5));
     this.camera.updateProjectionMatrix();
 
     this.headBobPhase += dt * (9.0 + speedRatio * 5.0);
-    const bob = this.isGrounded && !this.isSliding ? Math.sin(this.headBobPhase * 2) * 0.055 : 0;
+    const bob = this.isGrounded && !this.isSliding ? Math.sin(this.headBobPhase * 2) * 0.05 : 0;
 
     let shakeX = 0;
     let shakeY = 0;
     if (this.cameraShake > 0) {
       shakeX = (Math.random() - 0.5) * this.cameraShake * 0.85;
       shakeY = (Math.random() - 0.5) * this.cameraShake * 0.85;
-      this.cameraShake = Math.max(0, this.cameraShake - dt * 2.4);
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 2.5);
     }
 
     const camTargetX = this.laneX * 0.72 + shakeX;
@@ -415,7 +445,7 @@ class NightlineGame {
 
   _updateMenu(dt) {
     this.menuOrbitTime += dt;
-    this.env.update(dt, 0);
+    this.env.update(dt, 0, 0, this.lighting);
     this.character.update(dt, {
       mode: 'menu',
       speed: CONFIG.BASE_SPEED,
@@ -426,10 +456,9 @@ class NightlineGame {
       shieldTimer: 0,
       stumbleTimer: 0,
     });
-    // Cinematic slow sway behind runner looking down the rainy lit tracks
-    const swayX = Math.sin(this.menuOrbitTime * 0.45) * 1.9;
-    this.camera.position.set(swayX, 3.65, 6.9);
-    this.camera.lookAt(0, 1.6, -16);
+    const swayX = Math.sin(this.menuOrbitTime * 0.45) * 1.85;
+    this.camera.position.set(swayX, 3.35, 6.6);
+    this.camera.lookAt(0, 1.45, -16);
   }
 
   _updateGameOver(dt) {
@@ -443,7 +472,7 @@ class NightlineGame {
       shieldTimer: 0,
       stumbleTimer: 0,
     });
-    this.env.update(dt * 0.25, this.playerZ);
+    this.env.update(dt * 0.25, this.playerZ, this.distance, this.lighting);
 
     if (this.cameraShake > 0) {
       this.camera.position.x += (Math.random() - 0.5) * this.cameraShake * 0.3;
