@@ -454,31 +454,31 @@ function buildDaytimeSkyTexture() {
   const ctx = c.getContext('2d');
   const rand = mulberry32(2026);
 
-  // Rich zenith-to-horizon daylight gradient
+  // Rich crisp sunny sky zenith-to-horizon daylight gradient
   const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0.0, '#1e66b8');
-  g.addColorStop(0.28, '#4a95dc');
-  g.addColorStop(0.48, '#9fd0f5');
-  g.addColorStop(0.56, '#dceefb'); // warm sunlit horizon band
+  g.addColorStop(0.0, '#0c4a9c');
+  g.addColorStop(0.24, '#1e73cc');
+  g.addColorStop(0.45, '#54a4ea');
+  g.addColorStop(0.55, '#b6daf8'); // crisp sunlit horizon band
   g.addColorStop(0.66, '#d4d8d2'); // ground bounce for PMREM
   g.addColorStop(1.0, '#78746d');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 
-  // Soft sunlit volumetric clouds near upper/mid horizon
-  for (let i = 0; i < 28; i++) {
+  // Crisp fluffy sunlit clouds positioned in the camera's forward horizon band
+  for (let i = 0; i < 38; i++) {
     const cx = rand() * w;
-    const cy = h * (0.18 + rand() * 0.28);
-    const cw = 55 + rand() * 115;
-    const puffs = 4 + Math.floor(rand() * 4);
+    const cy = h * (0.28 + rand() * 0.22);
+    const cw = 65 + rand() * 125;
+    const puffs = 5 + Math.floor(rand() * 4);
     for (let p = 0; p < puffs; p++) {
       const px = cx + (rand() - 0.5) * cw;
-      const py = cy + (rand() - 0.5) * 20;
-      const pr = 18 + rand() * 32;
-      const cg = ctx.createRadialGradient(px, py - pr * 0.2, 2, px, py, pr);
-      cg.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
-      cg.addColorStop(0.55, 'rgba(242, 248, 255, 0.36)');
-      cg.addColorStop(1, 'rgba(242, 248, 255, 0)');
+      const py = cy + (rand() - 0.5) * 18;
+      const pr = 20 + rand() * 34;
+      const cg = ctx.createRadialGradient(px, py - pr * 0.22, 3, px, py, pr);
+      cg.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+      cg.addColorStop(0.55, 'rgba(240, 247, 255, 0.58)');
+      cg.addColorStop(1, 'rgba(240, 247, 255, 0)');
       ctx.fillStyle = cg;
       ctx.beginPath();
       ctx.arc(px, py, pr, 0, Math.PI * 2);

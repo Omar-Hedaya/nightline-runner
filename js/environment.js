@@ -4,8 +4,8 @@ import { CONFIG } from './config.js';
 export const ZONES = [
   {
     name: 'RAIL YARD',
-    fogColor: new THREE.Color(0xaed0f0),
-    fogDensity: 0.0068,
+    fogColor: new THREE.Color(0x9bc7f0),
+    fogDensity: 0.0046,
     sunColor: new THREE.Color(0xfff1d6),
     sunIntensity: 2.35,
     hemiSky: new THREE.Color(0x9bd0ff),
