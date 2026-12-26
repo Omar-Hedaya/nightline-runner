@@ -68,12 +68,16 @@ export class EnvironmentManager {
   }
 
   _setupEnvironmentMap() {
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    pmrem.compileEquirectangularShader();
-    const envRT = pmrem.fromEquirectangular(this.textures.skyDome);
-    this.scene.environment = envRT.texture;
-    this.envTexture = envRT.texture;
-    pmrem.dispose();
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      pmrem.compileEquirectangularShader();
+      const envRT = pmrem.fromEquirectangular(this.textures.skyDome);
+      this.scene.environment = envRT.texture;
+      this.envTexture = envRT.texture;
+      pmrem.dispose();
+    } catch (err) {
+      console.warn('PMREM environment map skipped:', err);
+    }
   }
 
   _initMaterials() {

@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CONFIG } from './config.js';
 
 export class RunnerCharacter {
@@ -9,10 +8,9 @@ export class RunnerCharacter {
     this.body = new THREE.Group();
     this.root.add(this.body);
 
-    // Optional external GLTF/GLB model support
+    // Optional external GLTF/GLB model support (loaded lazily via dynamic import)
     this.gltfModel = null;
     this.gltfMixer = null;
-    this.loader = new GLTFLoader();
 
     // Articulated human fallback joints
     this.humanGroup = new THREE.Group();
@@ -44,11 +42,15 @@ export class RunnerCharacter {
 
   /**
    * Optional hook to load a rigged human .glb runner model via GLTFLoader.
-   * Falls back seamlessly to the smooth capsule/cylinder human mesh if unavailable.
+   * Dynamically imports GLTFLoader so initial startup never depends on extra CDN module specifiers.
    */
   async loadExternalModel(url) {
     try {
-      const gltf = await this.loader.loadAsync(url);
+      const { GLTFLoader } = await import(
+        'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/GLTFLoader.js'
+      );
+      const loader = new GLTFLoader();
+      const gltf = await loader.loadAsync(url);
       this.gltfModel = gltf.scene;
       this.gltfModel.traverse((child) => {
         if (child.isMesh) {

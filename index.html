@@ -9,12 +9,11 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f2744'/%3E%3Cpath d='M18 48V16h8l12 20V16h8v32h-8L26 28v20z' fill='%23f59e0b'/%3E%3C/svg%3E" />
   <title>NIGHTLINE — 3D Endless Runner</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=3" />
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
       }
     }
   </script>
@@ -177,6 +176,35 @@
     <div id="toast" class="toast hidden" aria-live="assertive"></div>
   </div>
 
-  <script type="module" src="js/main.js"></script>
+  <!-- On-screen mobile diagnostic handler for any runtime or module error -->
+  <script>
+    (function () {
+      function showError(msg) {
+        var box = document.getElementById('debug-error-banner');
+        if (!box) {
+          box = document.createElement('div');
+          box.id = 'debug-error-banner';
+          box.style.cssText =
+            'position:fixed;left:12px;right:12px;bottom:16px;z-index:9999;' +
+            'background:rgba(127,29,29,0.95);color:#fef2f2;border:1px solid #fca5a5;' +
+            'border-radius:12px;padding:12px 14px;font:12px/1.4 monospace;' +
+            'max-height:42vh;overflow:auto;word-break:break-word;box-shadow:0 8px 28px rgba(0,0,0,0.45);';
+          document.body.appendChild(box);
+        }
+        var line = document.createElement('div');
+        line.textContent = String(msg);
+        box.appendChild(line);
+      }
+      window.addEventListener('error', function (e) {
+        var src = e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '';
+        showError('ERROR: ' + (e.message || 'Unknown error') + src);
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) {
+        var reason = e.reason && (e.reason.message || e.reason);
+        showError('PROMISE: ' + (reason || 'Unhandled rejection'));
+      });
+    })();
+  </script>
+  <script type="module" src="js/main.js?v=3"></script>
 </body>
 </html>
