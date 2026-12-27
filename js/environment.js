@@ -393,6 +393,143 @@ export class EnvironmentManager {
     this.scene.add(this.skylineGroup);
   }
 
+  _normalizeProp(scene, targetHeight, { castShadow = false, receiveShadow = false } = {}) {
+    scene.traverse((child) => {
+      if (!child.isMesh) return;
+      child.castShadow = castShadow;
+      child.receiveShadow = receiveShadow;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of mats) {
+        if (m && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) {
+          m.envMapIntensity = 0.85;
+        }
+      }
+    });
+    scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(scene);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    if (size.y > 0.001) {
+      scene.scale.setScalar(targetHeight / size.y);
+      scene.updateMatrixWorld(true);
+    }
+    const finalBox = new THREE.Box3().setFromObject(scene);
+    const center = new THREE.Vector3();
+    finalBox.getCenter(center);
+    scene.position.x -= center.x;
+    scene.position.z -= center.z;
+    scene.position.y -= finalBox.min.y;
+
+    const wrapper = new THREE.Group();
+    wrapper.add(scene);
+    return wrapper;
+  }
+
+  /**
+   * Load the 5 free CC0 GLB props into ./assets/props/ and clone them efficiently
+   * across pooled chunks (reusing geometries/materials, shadows enabled selectively
+   * on foreground platform props only for smooth 60 FPS on mid-range Android).
+   */
+  async loadProps() {
+    try {
+      const { GLTFLoader } = await import(
+        'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/GLTFLoader.js'
+      );
+      const loader = new GLTFLoader();
+
+      const [lampGltf, signalGltf, benchGltf, b6Gltf, bLargeGltf] = await Promise.allSettled([
+        loader.loadAsync('./assets/props/streetlight_double.glb'),
+        loader.loadAsync('./assets/props/traffic_light.glb'),
+        loader.loadAsync('./assets/props/bench.glb'),
+        loader.loadAsync('./assets/props/building_6story.glb'),
+        loader.loadAsync('./assets/props/building_large.glb'),
+      ]);
+
+      const platformTopY = CONFIG.PLATFORM_HEIGHT - 0.12;
+      this.propGroups = this.propGroups || [];
+
+      const lampTmpl =
+        lampGltf.status === 'fulfilled'
+          ? this._normalizeProp(lampGltf.value.scene, 5.2, { castShadow: true, receiveShadow: false })
+          : null;
+      const signalTmpl =
+        signalGltf.status === 'fulfilled'
+          ? this._normalizeProp(signalGltf.value.scene, 4.1, { castShadow: false, receiveShadow: false })
+          : null;
+      const benchTmpl =
+        benchGltf.status === 'fulfilled'
+          ? this._normalizeProp(benchGltf.value.scene, 0.88, { castShadow: true, receiveShadow: true })
+          : null;
+
+      // Place foreground platform props across all pooled scrolling chunks
+      if (lampTmpl || signalTmpl || benchTmpl) {
+        for (let i = 0; i < this.chunks.length; i++) {
+          const chunk = this.chunks[i];
+          const group = new THREE.Group();
+          for (const side of [-1, 1]) {
+            if (lampTmpl) {
+              for (const lz of [-11, 11]) {
+                const lamp = lampTmpl.clone(true);
+                lamp.position.set(side * (CONFIG.PLATFORM_X - 0.6), platformTopY, lz);
+                lamp.rotation.y = Math.PI / 2;
+                group.add(lamp);
+              }
+            }
+            if (benchTmpl) {
+              const bench = benchTmpl.clone(true);
+              bench.position.set(side * (CONFIG.PLATFORM_X + 0.35), platformTopY, 0);
+              bench.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
+              group.add(bench);
+            }
+            if (signalTmpl && i % 2 === 0) {
+              const sig = signalTmpl.clone(true);
+              sig.position.set(side * (CONFIG.PLATFORM_X - 1.55), platformTopY, -16);
+              sig.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
+              group.add(sig);
+            }
+          }
+          chunk.add(group);
+          this.propGroups.push(group);
+        }
+      }
+
+      // Flank the distant skyline with detailed CC0 urban buildings (no shadow casting for 60 FPS)
+      const b6Tmpl =
+        b6Gltf.status === 'fulfilled'
+          ? this._normalizeProp(b6Gltf.value.scene, 28, { castShadow: false, receiveShadow: false })
+          : null;
+      const bLargeTmpl =
+        bLargeGltf.status === 'fulfilled'
+          ? this._normalizeProp(bLargeGltf.value.scene, 36, { castShadow: false, receiveShadow: false })
+          : null;
+
+      if (b6Tmpl || bLargeTmpl) {
+        const placements = [
+          { x: -25, z: -76, s: 1.0, ry: Math.PI / 2, tmpl: b6Tmpl },
+          { x: 25, z: -84, s: 1.05, ry: -Math.PI / 2, tmpl: bLargeTmpl },
+          { x: -27, z: -112, s: 1.15, ry: 0.2, tmpl: bLargeTmpl },
+          { x: 27, z: -120, s: 1.08, ry: -0.25, tmpl: b6Tmpl },
+        ];
+        for (const p of placements) {
+          if (!p.tmpl) continue;
+          const b = p.tmpl.clone(true);
+          b.position.set(p.x, -0.5, p.z);
+          b.scale.setScalar(p.s);
+          b.rotation.y = p.ry;
+          this.skylineGroup.add(b);
+        }
+      }
+
+      console.info(
+        `[NIGHTLINE] Props loaded: lamp=${lampGltf.status}, signal=${signalGltf.status}, bench=${benchGltf.status}, b6=${b6Gltf.status}, bLarge=${bLargeGltf.status}`
+      );
+      return true;
+    } catch (err) {
+      console.warn('GLB props unavailable, keeping procedural props:', err);
+      return false;
+    }
+  }
+
   _initDustPool() {
     for (let i = 0; i < 36; i++) {
       const mat = new THREE.SpriteMaterial({
@@ -506,6 +643,11 @@ export class EnvironmentManager {
     for (let i = 0; i < this.tunnelGroups.length; i++) {
       this.tunnelGroups[i].visible = inTunnel;
       this.bridgeRailGroups[i].visible = onBridge;
+    }
+    if (this.propGroups) {
+      for (let i = 0; i < this.propGroups.length; i++) {
+        this.propGroups[i].visible = !inTunnel;
+      }
     }
     this.skylineGroup.visible = !inTunnel;
 

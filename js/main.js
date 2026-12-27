@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { createProceduralTextures } from './textures.js';
 import { SoundEngine } from './audio.js';
-import { EnvironmentManager } from './environment.js';
-import { RunnerCharacter } from './character.js?v=5';
-import { ObstacleManager } from './obstacles.js?v=5';
+import { EnvironmentManager } from './environment.js?v=7';
+import { RunnerCharacter } from './character.js?v=7';
+import { ObstacleManager } from './obstacles.js?v=7';
 import { InputController } from './controls.js';
 import { UIManager } from './ui.js';
 
@@ -42,6 +42,8 @@ class NightlineGame {
     this.textures = createProceduralTextures(this.renderer);
     this.sound = new SoundEngine();
     this.env = new EnvironmentManager(this.scene, this.renderer, this.textures);
+    // Load CC0 GLB rail yard & skyline props asynchronously for smooth mobile startup
+    this.env.loadProps();
     this.character = new RunnerCharacter(this.scene);
     // Load the real rigged Mixamo GLB runner asynchronously (procedural character acts as silent fallback)
     this.character.loadExternalModel('./assets/runner-compressed.glb');
