@@ -27,6 +27,12 @@ export class UIManager {
     this.overlayGameOver = document.getElementById('overlay-gameover');
 
     this.menuBest = document.getElementById('menu-best');
+    this.menuTotalCoins = document.getElementById('menu-total-coins');
+    this.btnStart = document.getElementById('btn-start');
+    this.loadingBox = document.getElementById('loading-box');
+    this.loadingLabel = document.getElementById('loading-label');
+    this.loadingFill = document.getElementById('loading-fill');
+
     this.goScore = document.getElementById('go-score');
     this.goBest = document.getElementById('go-best');
     this.goDistance = document.getElementById('go-distance');
@@ -45,14 +51,20 @@ export class UIManager {
 
     this.toastTimeout = null;
     this.bonusTimeout = null;
-    this.highScore = this._loadHighScore();
+    this.highScore = this._loadNumber(CONFIG.STORAGE_KEY);
+    this.totalCoins = this._loadNumber(CONFIG.COINS_STORAGE_KEY);
     this.menuBest.textContent = this.highScore.toLocaleString();
+    if (this.menuTotalCoins) {
+      this.menuTotalCoins.textContent = this.totalCoins.toLocaleString();
+    }
 
     this._bindEvents();
   }
 
   _bindEvents() {
-    document.getElementById('btn-start').addEventListener('click', () => this.callbacks.onStart?.());
+    this.btnStart.addEventListener('click', () => {
+      if (!this.btnStart.disabled) this.callbacks.onStart?.();
+    });
     document.getElementById('btn-pause').addEventListener('click', () => this.callbacks.onPause?.());
     document.getElementById('btn-resume').addEventListener('click', () => this.callbacks.onResume?.());
     document.getElementById('btn-restart').addEventListener('click', () => this.callbacks.onRestart?.());
@@ -60,20 +72,37 @@ export class UIManager {
     document.getElementById('btn-mute').addEventListener('click', () => this.callbacks.onToggleMute?.());
   }
 
-  _loadHighScore() {
+  _loadNumber(key) {
     try {
-      const val = parseInt(localStorage.getItem(CONFIG.STORAGE_KEY) || '0', 10);
+      const val = parseInt(localStorage.getItem(key) || '0', 10);
       return Number.isFinite(val) ? val : 0;
     } catch {
       return 0;
     }
   }
 
-  _saveHighScore(score) {
+  _saveNumber(key, value) {
     try {
-      localStorage.setItem(CONFIG.STORAGE_KEY, String(score));
+      localStorage.setItem(key, String(value));
     } catch {
       // ignore storage errors
+    }
+  }
+
+  setLoadingProgress(doneCount, totalCount) {
+    const pct = Math.min(100, Math.round((doneCount / Math.max(1, totalCount)) * 100));
+    if (this.loadingFill) this.loadingFill.style.width = `${pct}%`;
+    if (this.loadingLabel) {
+      this.loadingLabel.textContent =
+        pct >= 100 ? 'READY!' : `LOADING 3D ASSETS… ${pct}%`;
+    }
+  }
+
+  setAssetsReady() {
+    if (this.loadingBox) this.loadingBox.classList.add('hidden');
+    if (this.btnStart) {
+      this.btnStart.disabled = false;
+      this.btnStart.classList.remove('hidden');
     }
   }
 
@@ -156,7 +185,6 @@ export class UIManager {
   showBonusPop(text) {
     this.bonusPop.textContent = text;
     this.bonusPop.classList.remove('hidden');
-    // Restart animation cleanly
     this.bonusPop.style.animation = 'none';
     void this.bonusPop.offsetWidth;
     this.bonusPop.style.animation = '';
@@ -180,9 +208,19 @@ export class UIManager {
     const isNewBest = finalScore > this.highScore;
     if (isNewBest) {
       this.highScore = finalScore;
-      this._saveHighScore(finalScore);
+      this._saveNumber(CONFIG.STORAGE_KEY, finalScore);
     }
+
+    // Persist cumulative total coins earned across runs
+    if (coins > 0) {
+      this.totalCoins += coins;
+      this._saveNumber(CONFIG.COINS_STORAGE_KEY, this.totalCoins);
+    }
+
     this.menuBest.textContent = this.highScore.toLocaleString();
+    if (this.menuTotalCoins) {
+      this.menuTotalCoins.textContent = this.totalCoins.toLocaleString();
+    }
     this.goScore.textContent = finalScore.toLocaleString();
     this.goBest.textContent = this.highScore.toLocaleString();
     this.goDistance.textContent = `${Math.floor(distance).toLocaleString()}m`;

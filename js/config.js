@@ -51,10 +51,14 @@ export const CONFIG = {
   // Dynamic Zones (meters per zone)
   ZONE_LENGTH: 400,
 
-  // Scoring
+  // Scoring & Persistence
   COIN_SCORE: 10,
   DISTANCE_SCORE_RATE: 2.4,
   STORAGE_KEY: 'nightline_high_score_v1',
+  COINS_STORAGE_KEY: 'nightline_total_coins_v1',
+
+  // Animation Sync
+  JUMP_AIR_TIME: 0.8,
 
   // Daytime Atmosphere Base
   FOG_COLOR: 0xaed0f0,

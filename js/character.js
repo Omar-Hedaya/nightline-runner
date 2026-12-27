@@ -46,7 +46,46 @@ export class RunnerCharacter {
     this.crashTimer = 0;
 
     this._buildSmoothHuman();
+    this._buildBlobShadow();
     this.scene.add(this.root);
+  }
+
+  _buildBlobShadow() {
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const g = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
+    g.addColorStop(0, 'rgba(10, 14, 22, 0.62)');
+    g.addColorStop(0.55, 'rgba(10, 14, 22, 0.3)');
+    g.addColorStop(1, 'rgba(10, 14, 22, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    });
+    const geo = new THREE.PlaneGeometry(1.18, 1.18);
+    geo.rotateX(-Math.PI / 2);
+    this.blobShadow = new THREE.Mesh(geo, mat);
+    this.blobShadow.position.set(0, 0.02, 0);
+    this.blobShadow.renderOrder = 2;
+    this.scene.add(this.blobShadow);
+  }
+
+  updateBlobShadow(x, z, playerY, groundY = 0) {
+    if (!this.blobShadow) return;
+    const heightAbove = Math.max(0, playerY - groundY);
+    const scale = THREE.MathUtils.clamp(1 - heightAbove * 0.14, 0.42, 1.0);
+    const opacity = THREE.MathUtils.clamp(0.68 - heightAbove * 0.11, 0.14, 0.68);
+    this.blobShadow.position.set(x, groundY + 0.02, z);
+    this.blobShadow.scale.set(scale, 1, scale);
+    this.blobShadow.material.opacity = opacity;
   }
 
   _normalizeBoneName(name) {
@@ -121,7 +160,7 @@ export class RunnerCharacter {
    * with DRACOLoader and MeshoptDecoder configured via CDN,
    * then load & retarget the 4 Mixamo FBX animation clips.
    */
-  async loadExternalModel(url = './assets/runner-compressed.glb') {
+  async loadExternalModel(url = './assets/runner-compressed.glb', onAssetDone = null) {
     try {
       const [{ GLTFLoader }, { DRACOLoader }, { MeshoptDecoder }] = await Promise.all([
         import('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/GLTFLoader.js'),
@@ -207,48 +246,62 @@ export class RunnerCharacter {
       }
 
       dracoLoader.dispose();
+      onAssetDone?.('runner');
 
       // Load & retarget all 4 Mixamo FBX animation clips in the background
-      this._loadFbxAnimations();
+      await this._loadFbxAnimations(onAssetDone);
       return true;
     } catch (err) {
       console.warn('GLB runner unavailable, keeping procedural fallback:', err);
+      onAssetDone?.('runner');
+      onAssetDone?.('slide');
+      onAssetDone?.('jump');
+      onAssetDone?.('stumble');
+      onAssetDone?.('death');
       return false;
     }
   }
 
-  async _loadFbxAnimations() {
+  async _loadFbxAnimations(onAssetDone = null) {
+    const defs = [
+      { state: 'slide', url: './assets/slide.fbx', clamp: false, targetDur: CONFIG.SLIDE_DURATION },
+      { state: 'jump', url: './assets/jump.fbx', clamp: true, targetDur: CONFIG.JUMP_AIR_TIME },
+      { state: 'stumble', url: './assets/hit-on-side-body.fbx', clamp: false, targetDur: null },
+      { state: 'death', url: './assets/falling-back-death.fbx', clamp: true, targetDur: null },
+    ];
     try {
       const { FBXLoader } = await import(
         'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/FBXLoader.js'
       );
       const fbxLoader = new FBXLoader();
 
-      const defs = [
-        { state: 'slide', url: './assets/slide.fbx', clamp: false },
-        { state: 'jump', url: './assets/jump.fbx', clamp: true },
-        { state: 'stumble', url: './assets/hit-on-side-body.fbx', clamp: false },
-        { state: 'death', url: './assets/falling-back-death.fbx', clamp: true },
-      ];
-
       await Promise.all(
-        defs.map(async ({ state, url, clamp }) => {
+        defs.map(async ({ state, url, clamp, targetDur }) => {
           try {
             const fbx = await fbxLoader.loadAsync(url);
-            if (!fbx.animations || !fbx.animations.length) return;
-            const retargeted = this._retargetMixamoClip(fbx.animations[0], state);
-            if (!retargeted || !this.gltfMixer) return;
-            const action = this.gltfMixer.clipAction(retargeted);
-            action.setLoop(THREE.LoopOnce, 1);
-            action.clampWhenFinished = clamp;
-            this.actions[state] = action;
+            if (fbx.animations && fbx.animations.length) {
+              const retargeted = this._retargetMixamoClip(fbx.animations[0], state);
+              if (retargeted && this.gltfMixer) {
+                const action = this.gltfMixer.clipAction(retargeted);
+                action.setLoop(THREE.LoopOnce, 1);
+                action.clampWhenFinished = clamp;
+                // Dynamically scale slide.fbx (~0.68s) and jump.fbx (~0.8s) to match gameplay durations
+                if (targetDur && retargeted.duration > 0.05) {
+                  action.timeScale = THREE.MathUtils.clamp(retargeted.duration / targetDur, 0.55, 3.2);
+                }
+                this.actions[state] = action;
+              }
+            }
           } catch (err) {
             console.warn(`Failed to load ${url}:`, err);
+          } finally {
+            onAssetDone?.(state);
           }
         })
       );
     } catch (err) {
       console.warn('FBXLoader unavailable:', err);
+      for (const { state } of defs) onAssetDone?.(state);
     }
   }
 
@@ -267,12 +320,18 @@ export class RunnerCharacter {
       nextAction.setLoop(THREE.LoopRepeat, Infinity);
     } else {
       nextAction.setLoop(THREE.LoopOnce, 1);
-      const dur = nextAction.getClip().duration;
-      if (nextState === 'stumble') {
-        this.oneShotReturnTimer = Math.max(0.35, dur * 0.72);
-      } else if (nextState === 'slide') {
-        this.oneShotReturnTimer = dur;
+      const rawDur = nextAction.getClip().duration;
+      if (nextState === 'slide') {
+        nextAction.timeScale = THREE.MathUtils.clamp(rawDur / CONFIG.SLIDE_DURATION, 0.55, 3.2);
+        this.oneShotReturnTimer = CONFIG.SLIDE_DURATION;
+      } else if (nextState === 'jump') {
+        nextAction.timeScale = THREE.MathUtils.clamp(rawDur / CONFIG.JUMP_AIR_TIME, 0.55, 3.2);
+        this.oneShotReturnTimer = 0;
+      } else if (nextState === 'stumble') {
+        nextAction.timeScale = 1.15;
+        this.oneShotReturnTimer = Math.max(0.35, rawDur * 0.65);
       } else {
+        nextAction.timeScale = 1.0;
         this.oneShotReturnTimer = 0;
       }
     }

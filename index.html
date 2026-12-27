@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f2744'/%3E%3Cpath d='M18 48V16h8l12 20V16h8v32h-8L26 28v20z' fill='%23f59e0b'/%3E%3C/svg%3E" />
   <title>NIGHTLINE — 3D Endless Runner</title>
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
   <script type="importmap">
     {
       "imports": {
@@ -119,11 +119,21 @@
       <div class="menu-content">
         <div class="brand-tag">PLATFORM 04 • EXPRESS YARD</div>
         <h1 class="game-title">NIGHT<span>LINE</span></h1>
-        <div class="best-badge">
-          <span class="best-label">BEST</span>
-          <span id="menu-best" class="best-value">0</span>
+        <div class="menu-stats-row">
+          <div class="best-badge">
+            <span class="best-label">BEST</span>
+            <span id="menu-best" class="best-value">0</span>
+          </div>
+          <div class="best-badge">
+            <span class="coin-icon" aria-hidden="true"></span>
+            <span id="menu-total-coins" class="best-value">0</span>
+          </div>
         </div>
-        <button id="btn-start" class="btn-primary" type="button">PLAY</button>
+        <div id="loading-box" class="loading-box" aria-live="polite">
+          <span id="loading-label" class="loading-label">LOADING 3D ASSETS… 0%</span>
+          <div class="loading-track"><div id="loading-fill" class="loading-fill"></div></div>
+        </div>
+        <button id="btn-start" class="btn-primary hidden" type="button" disabled>PLAY</button>
         <div class="controls-hint">
           <span class="hint-chip">Swipe / Arrows</span>
           <span class="hint-chip">Up: Jump</span>
@@ -205,6 +215,6 @@
       });
     })();
   </script>
-  <script type="module" src="js/main.js?v=7"></script>
+  <script type="module" src="js/main.js?v=8"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@ export class ObstacleManager {
     this.textures = textures;
 
     this.trains = [];
+    this.ramps = [];
     this.barriers = [];
     this.gantries = [];
     this.coins = [];
@@ -14,7 +15,10 @@ export class ObstacleManager {
 
     this.nextSpawnZ = -44;
     this.waveCount = 0;
+    this.lastOncomingWave = -99;
+    this.lastOncomingLane = -1;
     this.trainTemplate = null;
+    this.trainHeight = 3.95;
 
     // Pooled SpotLight tracking the closest oncoming train (real reflections off wet rails at 60 FPS)
     this.trainSpotLight = new THREE.SpotLight(0xfff4d6, 0, 52, Math.PI / 6.5, 0.5, 1.3);
@@ -133,7 +137,30 @@ export class ObstacleManager {
 
       const templateGroup = new THREE.Group();
       templateGroup.add(model);
+
+      // Enhance 02___Default window glass BEFORE cloning so every train car receives it immediately
+      templateGroup.traverse((child) => {
+        if (!child.isMesh) return;
+        const m = child.material;
+        if (m && /02___default/i.test(m.name || '')) {
+          m.color?.setHex(0x162b44);
+          m.opacity = 0.55;
+          m.transparent = true;
+          m.roughness = 0.08;
+          m.metalness = 0.88;
+          m.envMapIntensity = 1.9;
+          m.needsUpdate = true;
+        }
+      });
+
       this.trainTemplate = templateGroup;
+      this.trainHeight = finalSize.y;
+
+      // Sync ramp heights to match the real train.glb roof height
+      for (const r of this.ramps) {
+        r.height = finalSize.y;
+        r.mesh.scale.y = finalSize.y / r.baseHeight;
+      }
 
       // Replace procedural train car bodies in the pool with clones of train.glb
       for (const t of this.trains) {
@@ -161,21 +188,6 @@ export class ObstacleManager {
           t.tailGroup.position.z = -(halfZ - oldFrontZ);
         }
       }
-
-      // Enhance 02___Default window glass specifically so it looks like real daytime tinted reflective glass
-      templateGroup.traverse((child) => {
-        if (!child.isMesh) return;
-        const m = child.material;
-        if (m && /02___default/i.test(m.name || '')) {
-          m.color?.setHex(0x162b44);
-          m.opacity = 0.55;
-          m.transparent = true;
-          m.roughness = 0.08;
-          m.metalness = 0.88;
-          m.envMapIntensity = 1.9;
-          m.needsUpdate = true;
-        }
-      });
 
       console.info(
         `[NIGHTLINE] train.glb loaded: ${finalSize.x.toFixed(2)}w x ${finalSize.y.toFixed(2)}h x ${finalSize.z.toFixed(2)}l (removed ${toRemove.length} rail/ground meshes)`
@@ -618,9 +630,63 @@ export class ObstacleManager {
     };
   }
 
+  _buildRampMesh() {
+    const group = new THREE.Group();
+    const width = 2.52;
+    const length = 8.4;
+    const baseHeight = this.trainHeight || 3.95;
+
+    // Right-triangle wedge extruded along X so slope rises cleanly from front (+Z/2, y=0) to back (-Z/2, y=baseHeight)
+    const shape = new THREE.Shape();
+    shape.moveTo(-length / 2, 0); // back-bottom (under train nose)
+    shape.lineTo(length / 2, 0); // front-bottom (player entry edge)
+    shape.lineTo(-length / 2, baseHeight); // back-top (flush with train roof!)
+    shape.closePath();
+
+    const rampGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: width,
+      bevelEnabled: false,
+    });
+    // Align X width centered and orient slope along -Z
+    rampGeo.translate(0, 0, -width / 2);
+    rampGeo.rotateY(-Math.PI / 2);
+
+    const deck = new THREE.Mesh(rampGeo, this.matSteel);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    group.add(deck);
+
+    // Yellow hazard edge stripes running up both sides of the ramp
+    const slopeLen = Math.hypot(length, baseHeight);
+    const slopeAngle = Math.atan2(baseHeight, length);
+    const railGeo = new THREE.BoxGeometry(0.18, 0.22, slopeLen);
+    for (const side of [-1, 1]) {
+      const curb = new THREE.Mesh(railGeo, this.matHazard);
+      curb.position.set(side * (width / 2 - 0.08), baseHeight / 2 + 0.06, 0);
+      curb.rotation.x = slopeAngle;
+      group.add(curb);
+    }
+
+    group.visible = false;
+    this.scene.add(group);
+    return {
+      type: 'ramp',
+      mesh: group,
+      lane: 1,
+      width,
+      length,
+      baseHeight,
+      height: baseHeight,
+      active: false,
+    };
+  }
+
   _initPools() {
     for (let i = 0; i < 10; i++) {
       this.trains.push(this._buildTrainMesh(i % 2 === 0 ? 15 : 19, i % 3));
+    }
+    for (let i = 0; i < 6; i++) {
+      this.ramps.push(this._buildRampMesh());
     }
     for (let i = 0; i < 8; i++) {
       this.barriers.push(this._buildBarrierMesh());
@@ -628,7 +694,7 @@ export class ObstacleManager {
     for (let i = 0; i < 6; i++) {
       this.gantries.push(this._buildGantryMesh());
     }
-    for (let i = 0; i < 72; i++) {
+    for (let i = 0; i < 96; i++) {
       this.coins.push(this._buildCoinMesh());
     }
     for (let i = 0; i < 2; i++) {
@@ -667,6 +733,58 @@ export class ObstacleManager {
     item.mesh.position.set(CONFIG.LANE_POSITIONS[lane], 1.15, z);
   }
 
+  /**
+   * Ensure placing a train in `lane` around `z` leaves at least 1 clear safe lane
+   * across every ~18-unit Z slice so impossible 3-lane walls can never form.
+   */
+  _isLaneSafeForTrain(lane, z, moving, length = 16) {
+    const halfSpan = Math.max(9, length * 0.5 + 4);
+    const zMin = z - halfSpan;
+    const zMax = z + halfSpan;
+
+    // Count other lanes already occupied inside this Z window
+    const occupied = new Set();
+    for (const t of this.trains) {
+      if (!t.active) continue;
+      if (t.lane === lane) {
+        // Avoid overlapping same-lane trains
+        const tHalf = t.length * 0.5 + 8;
+        if (Math.abs(t.mesh.position.z - z) < tHalf + halfSpan) return false;
+        continue;
+      }
+      const tMin = t.mesh.position.z - t.length * 0.5 - 6;
+      const tMax = t.mesh.position.z + t.length * 0.5 + 6;
+      if (tMax >= zMin && tMin <= zMax) {
+        occupied.add(t.lane);
+      }
+    }
+    if (occupied.size >= 2) return false;
+
+    // Safe spacing rule: avoid consecutive oncoming waves coinciding at the player
+    if (moving && this.waveCount - this.lastOncomingWave <= 1 && this.lastOncomingLane !== lane) {
+      return false;
+    }
+    return true;
+  }
+
+  _attachRampForTrain(train) {
+    const ramp = this._acquire(this.ramps);
+    if (!ramp) return null;
+    ramp.active = true;
+    ramp.lane = train.lane;
+    ramp.height = train.height;
+    ramp.mesh.scale.y = train.height / ramp.baseHeight;
+    // Place ramp front-edge flush against the train's front nose (+Z face)
+    const trainFrontZ = train.mesh.position.z + train.length / 2;
+    ramp.mesh.position.set(train.mesh.position.x, 0, trainFrontZ + ramp.length / 2 - 0.05);
+    ramp.mesh.visible = true;
+
+    // Reward line of coins running along the train roof!
+    const roofY = train.height + 0.95;
+    this._spawnCoinLine(train.lane, trainFrontZ - 1.5, 5, 2.7, roofY, false);
+    return ramp;
+  }
+
   _spawnWave(z, distance) {
     this.waveCount++;
     const difficulty = Math.min(1, distance / 900);
@@ -682,23 +800,38 @@ export class ObstacleManager {
 
     const roll = Math.random();
 
-    if (roll < 0.36) {
+    if (roll < 0.42) {
+      // Double train wave with at least 1 guaranteed clear lane + optional climbable ramp
+      let placedRamp = false;
       for (const lane of [occA, occB]) {
+        const wantMoving = Math.random() < 0.24 + difficulty * 0.38;
+        const oncoming = wantMoving && this._isLaneSafeForTrain(lane, z - 24, true, 16);
+        const spawnZ = z - (oncoming ? 24 : 0);
+
+        if (!this._isLaneSafeForTrain(lane, spawnZ, oncoming, 16)) continue;
+
         const train = this._acquire(this.trains);
         if (!train) continue;
         train.active = true;
         train.lane = lane;
         train.hornPlayed = false;
         train.nearMissAwarded = false;
-        const oncoming = Math.random() < 0.25 + difficulty * 0.42;
         train.moving = oncoming;
         train.speed = oncoming ? 10 + difficulty * 9 : 0;
         train.headlightGroup.visible = true;
-        train.mesh.position.set(CONFIG.LANE_POSITIONS[lane], 0, z - (oncoming ? 26 : 0));
+        train.mesh.position.set(CONFIG.LANE_POSITIONS[lane], 0, spawnZ);
         train.mesh.visible = true;
+
+        if (oncoming) {
+          this.lastOncomingWave = this.waveCount;
+          this.lastOncomingLane = lane;
+        } else if (!placedRamp && Math.random() < 0.58) {
+          this._attachRampForTrain(train);
+          placedRamp = true;
+        }
       }
       this._spawnCoinLine(safeLane, z + 3, 5, 2.8, 1.0, false);
-    } else if (roll < 0.65) {
+    } else if (roll < 0.68) {
       const b = this._acquire(this.barriers);
       if (b) {
         b.active = true;
@@ -722,18 +855,28 @@ export class ObstacleManager {
       } else {
         this._spawnCoinLine(safeLane, z + 2, 4, 2.6, 1.0, false);
       }
-    } else if (roll < 0.86) {
-      const train = this._acquire(this.trains);
-      if (train) {
-        train.active = true;
-        train.lane = occA;
-        train.hornPlayed = false;
-        train.nearMissAwarded = false;
-        train.moving = true;
-        train.speed = 13 + difficulty * 11;
-        train.headlightGroup.visible = true;
-        train.mesh.position.set(CONFIG.LANE_POSITIONS[occA], 0, z - 24);
-        train.mesh.visible = true;
+    } else if (roll < 0.88) {
+      const oncoming = this._isLaneSafeForTrain(occA, z - 22, true, 16);
+      const spawnZ = z - (oncoming ? 22 : 0);
+      if (this._isLaneSafeForTrain(occA, spawnZ, oncoming, 16)) {
+        const train = this._acquire(this.trains);
+        if (train) {
+          train.active = true;
+          train.lane = occA;
+          train.hornPlayed = false;
+          train.nearMissAwarded = false;
+          train.moving = oncoming;
+          train.speed = oncoming ? 13 + difficulty * 11 : 0;
+          train.headlightGroup.visible = true;
+          train.mesh.position.set(CONFIG.LANE_POSITIONS[occA], 0, spawnZ);
+          train.mesh.visible = true;
+          if (oncoming) {
+            this.lastOncomingWave = this.waveCount;
+            this.lastOncomingLane = occA;
+          } else {
+            this._attachRampForTrain(train);
+          }
+        }
       }
       const b = this._acquire(this.barriers);
       if (b) {
@@ -765,6 +908,41 @@ export class ObstacleManager {
         this._spawnCoinLine(occB, z + 3, 5, 2.6, 1.0, false);
       }
     }
+  }
+
+  /**
+   * Compute dynamic ground height beneath (x, z) for ramp climbing & train-top running.
+   */
+  getGroundHeight(x, z, playerY) {
+    // 1. Check ramps first (linearly interpolate from y = 0 at front edge up to train.height)
+    for (const r of this.ramps) {
+      if (!r.active) continue;
+      const p = r.mesh.position;
+      if (Math.abs(x - p.x) <= r.width * 0.58) {
+        const frontZ = p.z + r.length / 2;
+        const backZ = p.z - r.length / 2;
+        if (z <= frontZ + 0.2 && z >= backZ - 0.35) {
+          const t = THREE.MathUtils.clamp((frontZ - z) / r.length, 0, 1);
+          return { groundY: t * r.height, onRoof: false, onRamp: true };
+        }
+      }
+    }
+
+    // 2. Check parked or oncoming train roofs when runner is above the roof lip
+    for (const t of this.trains) {
+      if (!t.active) continue;
+      const p = t.mesh.position;
+      if (
+        Math.abs(x - p.x) <= t.width * 0.54 &&
+        z <= p.z + t.length * 0.5 + 0.35 &&
+        z >= p.z - t.length * 0.5 - 0.35 &&
+        playerY >= t.height - 0.55
+      ) {
+        return { groundY: t.height, onRoof: true, onRamp: false };
+      }
+    }
+
+    return { groundY: 0, onRoof: false, onRamp: false };
   }
 
   update(dt, playerZ, playerPos, distance, magnetActive, inTunnel, onTrainHorn, onNearMiss) {
@@ -824,6 +1002,15 @@ export class ObstacleManager {
       if (p.z - t.length / 2 > playerZ + 18) {
         t.active = false;
         t.mesh.visible = false;
+      }
+    }
+
+    // Recycle ramps behind camera
+    for (const r of this.ramps) {
+      if (!r.active) continue;
+      if (r.mesh.position.z - r.length / 2 > playerZ + 16) {
+        r.active = false;
+        r.mesh.visible = false;
       }
     }
 
@@ -932,9 +1119,12 @@ export class ObstacleManager {
     }
   }
 
-  checkCollisions(playerBox) {
+  checkCollisions(playerBox, playerY = 0, onRamp = false) {
     for (const t of this.trains) {
-      if (t.active && playerBox.intersectsBox(t.box)) {
+      if (!t.active) continue;
+      // Roof collision rule: safely ignore collisions when standing on top or climbing a ramp
+      if (onRamp || playerY >= t.height - 0.45) continue;
+      if (playerBox.intersectsBox(t.box)) {
         return { hit: true, obj: t };
       }
     }
@@ -958,7 +1148,7 @@ export class ObstacleManager {
   }
 
   reset() {
-    for (const pool of [this.trains, this.barriers, this.gantries, this.coins, this.powerups]) {
+    for (const pool of [this.trains, this.ramps, this.barriers, this.gantries, this.coins, this.powerups]) {
       for (const item of pool) {
         item.active = false;
         item.mesh.visible = false;
@@ -967,5 +1157,7 @@ export class ObstacleManager {
     this.trainSpotLight.intensity = 0;
     this.nextSpawnZ = -44;
     this.waveCount = 0;
+    this.lastOncomingWave = -99;
+    this.lastOncomingLane = -1;
   }
 }

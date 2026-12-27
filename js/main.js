@@ -3,10 +3,20 @@ import { CONFIG } from './config.js';
 import { createProceduralTextures } from './textures.js';
 import { SoundEngine } from './audio.js';
 import { EnvironmentManager } from './environment.js?v=7';
-import { RunnerCharacter } from './character.js?v=7';
+import { RunnerCharacter } from './character.js?v=6';
 import { ObstacleManager } from './obstacles.js?v=7';
 import { InputController } from './controls.js';
-import { UIManager } from './ui.js';
+import { UIManager } from './ui.js?v=2';
+
+function vibrate(pattern) {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // ignore unsupported browsers
+  }
+}
 
 class NightlineGame {
   constructor() {
@@ -42,14 +52,9 @@ class NightlineGame {
     this.textures = createProceduralTextures(this.renderer);
     this.sound = new SoundEngine();
     this.env = new EnvironmentManager(this.scene, this.renderer, this.textures);
-    // Load CC0 GLB rail yard & skyline props asynchronously for smooth mobile startup
     this.env.loadProps();
     this.character = new RunnerCharacter(this.scene);
-    // Load the real rigged Mixamo GLB runner asynchronously (procedural character acts as silent fallback)
-    this.character.loadExternalModel('./assets/runner-compressed.glb');
     this.obstacles = new ObstacleManager(this.scene, this.textures);
-    // Load the real 3D subway train model asynchronously (procedural trains remain as fallback)
-    this.obstacles.loadTrainModel('./assets/train.glb');
 
     this.ui = new UIManager({
       onStart: () => this.startGame(),
@@ -69,12 +74,16 @@ class NightlineGame {
     });
 
     // Game state
+    this.assetsReady = false;
     this.mode = 'menu';
     this.currentLane = 1;
     this.prevLane = 1;
     this.laneX = 0;
     this.laneVelX = 0;
     this.playerY = 0;
+    this.groundY = 0;
+    this.onRoof = false;
+    this.onRamp = false;
     this.playerZ = 0;
     this.velY = 0;
     this.isGrounded = true;
@@ -103,15 +112,44 @@ class NightlineGame {
 
     window.addEventListener('resize', () => this._onResize());
     this.ui.setMode('menu');
+    this._loadCoreAssets();
     requestAnimationFrame((t) => this._loop(t));
   }
 
+  _loadCoreAssets() {
+    const coreAssets = new Set(['runner', 'train', 'slide', 'jump', 'stumble', 'death']);
+    const done = new Set();
+    const total = coreAssets.size;
+    let finished = false;
+
+    const finalize = () => {
+      if (finished) return;
+      finished = true;
+      this.assetsReady = true;
+      this.ui.setLoadingProgress(total, total);
+      this.ui.setAssetsReady();
+    };
+
+    const markDone = (key) => {
+      if (finished || !coreAssets.has(key) || done.has(key)) return;
+      done.add(key);
+      this.ui.setLoadingProgress(done.size, total);
+      if (done.size >= total) {
+        finalize();
+      }
+    };
+
+    // Safe 8.5s timeout fallback so mobile users never get stuck on loading screen
+    setTimeout(finalize, 8500);
+
+    this.character.loadExternalModel('./assets/runner-compressed.glb', markDone);
+    this.obstacles.loadTrainModel('./assets/train.glb').finally(() => markDone('train'));
+  }
+
   _setupLights() {
-    // Natural bright daytime sky / warm gravel ground hemisphere fill
     const hemi = new THREE.HemisphereLight(0x9bd0ff, 0x8a7d6c, 1.05);
     this.scene.add(hemi);
 
-    // Warm crisp sunlight casting soft PCF shadows
     const dirLight = new THREE.DirectionalLight(0xfff1d6, 2.35);
     dirLight.position.set(16, 28, 18);
     dirLight.castShadow = true;
@@ -127,7 +165,6 @@ class NightlineGame {
     this.scene.add(dirLight);
     this.scene.add(dirLight.target);
 
-    // Subtle cool sky rim fill from opposite horizon
     const rim = new THREE.DirectionalLight(0xbae6fd, 0.55);
     rim.position.set(-14, 12, -28);
     this.scene.add(rim);
@@ -145,6 +182,7 @@ class NightlineGame {
   }
 
   startGame() {
+    if (!this.assetsReady) return;
     this.sound.unlock();
     this.mode = 'playing';
     this.currentLane = 1;
@@ -152,6 +190,9 @@ class NightlineGame {
     this.laneX = 0;
     this.laneVelX = 0;
     this.playerY = 0;
+    this.groundY = 0;
+    this.onRoof = false;
+    this.onRamp = false;
     this.playerZ = 0;
     this.velY = 0;
     this.isGrounded = true;
@@ -216,7 +257,7 @@ class NightlineGame {
 
   handleJump() {
     if (this.mode === 'menu') {
-      this.startGame();
+      if (this.assetsReady) this.startGame();
       return;
     }
     if (this.mode !== 'playing') return;
@@ -227,7 +268,7 @@ class NightlineGame {
       this.fastFalling = false;
       this.slideTimer = 0;
       this.velY = CONFIG.JUMP_VELOCITY;
-      this.env.spawnDustBurst(this.laneX, 0, this.playerZ, 5, 0.9);
+      this.env.spawnDustBurst(this.laneX, this.groundY, this.playerZ, 5, 0.9);
       this.sound.playJump();
     }
   }
@@ -236,13 +277,12 @@ class NightlineGame {
     if (this.mode !== 'playing') return;
     this.sound.unlock();
     if (!this.isGrounded) {
-      // Fast-fall slam straight into a forward roll
       this.velY = Math.min(this.velY, -26);
       this.fastFalling = true;
     }
     this.isSliding = true;
     this.slideTimer = CONFIG.SLIDE_DURATION;
-    this.env.spawnDustBurst(this.laneX, 0, this.playerZ, 5, 0.85);
+    this.env.spawnDustBurst(this.laneX, this.groundY, this.playerZ, 5, 0.85);
     this.sound.playSlide();
   }
 
@@ -254,6 +294,7 @@ class NightlineGame {
       this.shieldTimer = 0;
       this.invulnTimer = 0.85;
       this.cameraShake = 0.58;
+      vibrate(60);
       this.sound.playShieldBreak();
       this.ui.flashShield();
       this.ui.showToast('SHIELD SAVED!');
@@ -275,6 +316,7 @@ class NightlineGame {
       this.currentLane = this.prevLane;
       this.speed = Math.max(CONFIG.BASE_SPEED, this.speed * 0.84);
       this.cameraShake = 0.46;
+      vibrate(60);
       this.character.triggerStumble();
       this.sound.playStumble();
       this.ui.flashHit();
@@ -285,8 +327,9 @@ class NightlineGame {
     // Direct hit (or second hit within 3s stumble window) ends the run
     this.mode = 'gameover';
     this.cameraShake = 0.95;
+    vibrate([80, 40, 120]);
     this.character.triggerCrash();
-    this.env.spawnDustBurst(this.laneX, 0, this.playerZ, 12, 1.35);
+    this.env.spawnDustBurst(this.laneX, this.groundY, this.playerZ, 12, 1.35);
     this.sound.playCrash();
     this.ui.flashHit();
     this.ui.showGameOver({
@@ -315,18 +358,31 @@ class NightlineGame {
     this.laneX = THREE.MathUtils.lerp(this.laneX, targetX, Math.min(1, dt * CONFIG.LANE_SWITCH_SPEED));
     this.laneVelX = (this.laneX - prevX) / Math.max(dt, 0.001);
 
-    // Jump & fast-fall gravity with landing impact dust burst
-    if (!this.isGrounded) {
+    // Dynamic ground height for ramps & train-top running
+    const groundInfo = this.obstacles.getGroundHeight(this.laneX, this.playerZ, this.playerY);
+    this.groundY = groundInfo.groundY;
+    this.onRoof = groundInfo.onRoof;
+    this.onRamp = groundInfo.onRamp;
+
+    // If runner runs off the end of a train roof or switches lanes off a roof, drop with gravity
+    if (this.isGrounded && this.playerY > this.groundY + 0.35 && !this.onRamp) {
+      this.isGrounded = false;
+      this.velY = 0;
+    }
+
+    if (this.isGrounded) {
+      this.playerY = this.groundY;
+    } else {
       const grav = this.velY > 0 ? CONFIG.GRAVITY : CONFIG.FAST_FALL_GRAVITY;
       this.velY -= grav * dt;
       this.playerY += this.velY * dt;
-      if (this.playerY <= 0) {
-        this.playerY = 0;
+      if (this.playerY <= this.groundY) {
+        this.playerY = this.groundY;
         const heavy = this.fastFalling || this.velY < -18;
         this.velY = 0;
         this.isGrounded = true;
         this.fastFalling = false;
-        this.env.spawnDustBurst(this.laneX, 0, this.playerZ, heavy ? 11 : 6, heavy ? 1.25 : 0.9);
+        this.env.spawnDustBurst(this.laneX, this.groundY, this.playerZ, heavy ? 11 : 6, heavy ? 1.25 : 0.9);
         this.sound.playLand(heavy);
         if (heavy) this.cameraShake = Math.max(this.cameraShake, 0.24);
       }
@@ -339,7 +395,7 @@ class NightlineGame {
         this.dustTick += dt;
         if (this.dustTick > 0.075) {
           this.dustTick = 0;
-          this.env.spawnDustBurst(this.laneX, 0, this.playerZ + 0.2, 2, 0.65);
+          this.env.spawnDustBurst(this.laneX, this.groundY, this.playerZ + 0.2, 2, 0.65);
         }
       }
       if (this.slideTimer <= 0) {
@@ -348,6 +404,7 @@ class NightlineGame {
     }
 
     this.character.root.position.set(this.laneX, this.playerY, this.playerZ);
+    this.character.updateBlobShadow(this.laneX, this.playerZ, this.playerY, this.groundY);
     this.character.update(dt, {
       mode: 'playing',
       speed: this.speed,
@@ -360,7 +417,7 @@ class NightlineGame {
       onFootstep: () => {
         if (this.isGrounded && !this.isSliding) {
           this.footstepToggle = !this.footstepToggle;
-          this.sound.playFootstep(this.footstepToggle);
+          this.sound.playFootstep(this.footstepToggle || this.onRoof);
         }
       },
     });
@@ -375,7 +432,7 @@ class NightlineGame {
     this.lighting.dirLight.position.set(this.laneX + 16, 28, this.playerZ + 18);
     this.lighting.dirLight.target.position.set(this.laneX, 0, this.playerZ - 14);
 
-    // Update obstacles, headlight SpotLight reflection, and Near-Miss Bonus detection
+    // Update obstacles, headlight SpotLight reflection, ramps, and Near-Miss Bonus detection
     const inTunnel = this.env.activeZoneIndex === 2;
     const warnings = this.obstacles.update(
       dt,
@@ -388,6 +445,7 @@ class NightlineGame {
       () => {
         this.score += CONFIG.NEAR_MISS_BONUS;
         this.cameraShake = Math.max(this.cameraShake, 0.22);
+        vibrate(30);
         this.sound.playNearMiss();
         this.ui.showBonusPop(`+${CONFIG.NEAR_MISS_BONUS} NEAR MISS`);
       }
@@ -414,12 +472,12 @@ class NightlineGame {
     );
 
     this.character.getHitbox(this.playerBox, this.isSliding);
-    const col = this.obstacles.checkCollisions(this.playerBox);
+    const col = this.obstacles.checkCollisions(this.playerBox, this.playerY, this.onRamp);
     if (col.hit) {
       this._handleCollision(col.obj);
     }
 
-    // Dynamic follow camera (head-bob, FOV boost, shake) + edge speed lines
+    // Dynamic follow camera (tracks train-top elevation smoothly!)
     const speedRatio = (this.speed - CONFIG.BASE_SPEED) / (CONFIG.MAX_SPEED - CONFIG.BASE_SPEED);
     this.ui.updateSpeedLines(speedRatio);
 
@@ -439,13 +497,17 @@ class NightlineGame {
     }
 
     const camTargetX = this.laneX * 0.72 + shakeX;
-    const camTargetY = CONFIG.CAM_HEIGHT + this.playerY * 0.38 + bob + shakeY;
+    const camTargetY = CONFIG.CAM_HEIGHT + this.groundY * 0.82 + (this.playerY - this.groundY) * 0.38 + bob + shakeY;
     const camTargetZ = this.playerZ + CONFIG.CAM_DISTANCE;
 
     this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, camTargetX, Math.min(1, dt * 9));
     this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, camTargetY, Math.min(1, dt * 10));
     this.camera.position.z = camTargetZ;
-    this.camera.lookAt(this.laneX * 0.5, 1.55 + this.playerY * 0.28, this.playerZ - CONFIG.CAM_LOOK_AHEAD);
+    this.camera.lookAt(
+      this.laneX * 0.5,
+      1.55 + this.groundY * 0.8 + (this.playerY - this.groundY) * 0.28,
+      this.playerZ - CONFIG.CAM_LOOK_AHEAD
+    );
 
     this.ui.updateHUD(this);
   }
@@ -453,6 +515,7 @@ class NightlineGame {
   _updateMenu(dt) {
     this.menuOrbitTime += dt;
     this.env.update(dt, 0, 0, this.lighting);
+    this.character.updateBlobShadow(0, 0, 0, 0);
     this.character.update(dt, {
       mode: 'menu',
       speed: CONFIG.BASE_SPEED,
@@ -469,6 +532,7 @@ class NightlineGame {
   }
 
   _updateGameOver(dt) {
+    this.character.updateBlobShadow(this.laneX, this.playerZ, this.playerY, this.groundY);
     this.character.update(dt, {
       mode: 'gameover',
       speed: 0,
