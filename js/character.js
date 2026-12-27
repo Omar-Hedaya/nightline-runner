@@ -14,6 +14,11 @@ export class RunnerCharacter {
     this.gltfModel = null;
     this.gltfMixer = null;
     this.gltfAction = null;
+    this.actions = {}; // { run, slide, jump, stumble, death }
+    this.currentAnimState = 'run';
+    this.oneShotReturnTimer = 0;
+    this.gltfBoneMap = new Map();
+    this.gltfRestHipsPos = new THREE.Vector3(0, 1, 0);
     this.gltfFootstepTimer = 0;
 
     // Articulated human fallback joints (shown while GLB loads or if GLB fails)
@@ -44,10 +49,77 @@ export class RunnerCharacter {
     this.scene.add(this.root);
   }
 
+  _normalizeBoneName(name) {
+    return (name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+
+  /**
+   * Retarget a Mixamo FBX AnimationClip (without skin) onto the loaded GLB skeleton.
+   * Normalizes bone names (mixamorigHips / mixamorig:Hips -> mixamorig_Hips),
+   * drops scale tracks so cm-vs-m rigs never explode, and keeps Hips X/Z rooted
+   * while scaling vertical Y delta cleanly to match the GLB's rest hip height.
+   */
+  _retargetMixamoClip(clip, clipName) {
+    if (!clip || !this.gltfBoneMap.size) return null;
+    const retargetedTracks = [];
+    const restHipsY = Math.max(0.01, this.gltfRestHipsPos.y);
+
+    for (const track of clip.tracks) {
+      const dotIdx = track.name.lastIndexOf('.');
+      if (dotIdx === -1) continue;
+      const rawNode = track.name.slice(0, dotIdx);
+      const prop = track.name.slice(dotIdx + 1);
+
+      // Skip scale tracks to prevent cm/m mismatch distortion
+      if (prop === 'scale') continue;
+
+      const norm = this._normalizeBoneName(rawNode);
+      const targetBoneName = this.gltfBoneMap.get(norm);
+      if (!targetBoneName) continue;
+
+      const isHips = norm.endsWith('hips');
+
+      if (prop === 'quaternion') {
+        retargetedTracks.push(
+          new THREE.QuaternionKeyframeTrack(
+            `${targetBoneName}.quaternion`,
+            track.times.slice(),
+            track.values.slice()
+          )
+        );
+      } else if (prop === 'position' && isHips) {
+        // Keep X/Z centered on the runner so root motion never drifts off-lane.
+        // Scale Y delta relative to the GLB's rest hip height so slide/fall stay grounded.
+        const values = new Float32Array(track.values.length);
+        const fbxRestY = Math.abs(track.values[1]) > 0.001 ? Math.abs(track.values[1]) : 1;
+        const yScale = restHipsY / fbxRestY;
+        const keepY = clipName === 'slide' || clipName === 'death';
+
+        for (let i = 0; i < track.values.length; i += 3) {
+          values[i] = this.gltfRestHipsPos.x;
+          values[i + 1] = keepY
+            ? Math.max(0.08 * restHipsY, track.values[i + 1] * yScale)
+            : this.gltfRestHipsPos.y;
+          values[i + 2] = this.gltfRestHipsPos.z;
+        }
+        retargetedTracks.push(
+          new THREE.VectorKeyframeTrack(
+            `${targetBoneName}.position`,
+            track.times.slice(),
+            values
+          )
+        );
+      }
+    }
+
+    if (!retargetedTracks.length) return null;
+    return new THREE.AnimationClip(clipName, clip.duration, retargetedTracks);
+  }
+
   /**
    * Load the real rigged human GLB runner model via GLTFLoader
-   * with DRACOLoader and MeshoptDecoder configured via CDN.
-   * Silently keeps the procedural fallback character if loading fails.
+   * with DRACOLoader and MeshoptDecoder configured via CDN,
+   * then load & retarget the 4 Mixamo FBX animation clips.
    */
   async loadExternalModel(url = './assets/runner-compressed.glb') {
     try {
@@ -75,8 +147,15 @@ export class RunnerCharacter {
       const gltf = await loader.loadAsync(url);
       const model = gltf.scene;
 
-      // Enable shadows and prevent skinned-mesh frustum culling glitches
+      // Enable shadows, prevent culling glitches, and map skeleton bone names
+      this.gltfBoneMap.clear();
       model.traverse((child) => {
+        if (child.name) {
+          this.gltfBoneMap.set(this._normalizeBoneName(child.name), child.name);
+        }
+        if (child.isBone && /hips$/i.test(child.name)) {
+          this.gltfRestHipsPos.copy(child.position);
+        }
         if (child.isMesh || child.isSkinnedMesh) {
           child.castShadow = true;
           child.receiveShadow = true;
@@ -88,7 +167,6 @@ export class RunnerCharacter {
       });
 
       // Orient facing away from the camera along the running direction (-Z)
-      // Mixamo FBX->GLB characters face +Z by default, so rotate 180 degrees around Y.
       model.rotation.y = Math.PI;
       model.updateMatrixWorld(true);
 
@@ -115,23 +193,98 @@ export class RunnerCharacter {
       this.gltfModel = model;
       this.humanGroup.visible = false;
 
-      // Detect and loop embedded running animation clip
+      // Setup AnimationMixer with embedded Running clip
+      this.gltfMixer = new THREE.AnimationMixer(model);
       if (gltf.animations && gltf.animations.length > 0) {
-        this.gltfMixer = new THREE.AnimationMixer(model);
         const runClip =
           gltf.animations.find((c) => /run/i.test(c.name)) || gltf.animations[0];
-        this.gltfAction = this.gltfMixer.clipAction(runClip);
-        this.gltfAction.setLoop(THREE.LoopRepeat, Infinity);
-        this.gltfAction.play();
+        const runAction = this.gltfMixer.clipAction(runClip);
+        runAction.setLoop(THREE.LoopRepeat, Infinity);
+        runAction.play();
+        this.actions.run = runAction;
+        this.gltfAction = runAction;
+        this.currentAnimState = 'run';
       }
 
       dracoLoader.dispose();
+
+      // Load & retarget all 4 Mixamo FBX animation clips in the background
+      this._loadFbxAnimations();
       return true;
     } catch (err) {
-      // Silently keep procedural fallback character active
       console.warn('GLB runner unavailable, keeping procedural fallback:', err);
       return false;
     }
+  }
+
+  async _loadFbxAnimations() {
+    try {
+      const { FBXLoader } = await import(
+        'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/FBXLoader.js'
+      );
+      const fbxLoader = new FBXLoader();
+
+      const defs = [
+        { state: 'slide', url: './assets/slide.fbx', clamp: false },
+        { state: 'jump', url: './assets/jump.fbx', clamp: true },
+        { state: 'stumble', url: './assets/hit-on-side-body.fbx', clamp: false },
+        { state: 'death', url: './assets/falling-back-death.fbx', clamp: true },
+      ];
+
+      await Promise.all(
+        defs.map(async ({ state, url, clamp }) => {
+          try {
+            const fbx = await fbxLoader.loadAsync(url);
+            if (!fbx.animations || !fbx.animations.length) return;
+            const retargeted = this._retargetMixamoClip(fbx.animations[0], state);
+            if (!retargeted || !this.gltfMixer) return;
+            const action = this.gltfMixer.clipAction(retargeted);
+            action.setLoop(THREE.LoopOnce, 1);
+            action.clampWhenFinished = clamp;
+            this.actions[state] = action;
+          } catch (err) {
+            console.warn(`Failed to load ${url}:`, err);
+          }
+        })
+      );
+    } catch (err) {
+      console.warn('FBXLoader unavailable:', err);
+    }
+  }
+
+  playAnimState(nextState, fadeDuration = 0.14) {
+    if (!this.gltfMixer || !this.actions[nextState]) return;
+    if (this.currentAnimState === nextState && nextState === 'run') return;
+
+    const prevAction = this.actions[this.currentAnimState];
+    const nextAction = this.actions[nextState];
+
+    nextAction.reset();
+    nextAction.enabled = true;
+    nextAction.setEffectiveWeight(1);
+
+    if (nextState === 'run') {
+      nextAction.setLoop(THREE.LoopRepeat, Infinity);
+    } else {
+      nextAction.setLoop(THREE.LoopOnce, 1);
+      const dur = nextAction.getClip().duration;
+      if (nextState === 'stumble') {
+        this.oneShotReturnTimer = Math.max(0.35, dur * 0.72);
+      } else if (nextState === 'slide') {
+        this.oneShotReturnTimer = dur;
+      } else {
+        this.oneShotReturnTimer = 0;
+      }
+    }
+
+    if (prevAction && prevAction !== nextAction) {
+      nextAction.play();
+      prevAction.crossFadeTo(nextAction, fadeDuration, false);
+    } else {
+      nextAction.play();
+    }
+
+    this.currentAnimState = nextState;
   }
 
   _buildSmoothHuman() {
@@ -371,9 +524,18 @@ export class RunnerCharacter {
     return targetBox;
   }
 
+  triggerStumble() {
+    if (this.actions.stumble) {
+      this.playAnimState('stumble', 0.08);
+    }
+  }
+
   triggerCrash() {
     this.crashed = true;
     this.crashTimer = 0;
+    if (this.actions.death) {
+      this.playAnimState('death', 0.12);
+    }
   }
 
   reset() {
@@ -384,6 +546,10 @@ export class RunnerCharacter {
     this.gltfPivot.position.set(0, 0, 0);
     this.gltfPivot.scale.set(1, 1, 1);
     this.gltfFootstepTimer = 0;
+    this.oneShotReturnTimer = 0;
+    if (this.actions.run) {
+      this.playAnimState('run', 0.05);
+    }
     this.hip.position.set(0, 0.94, 0);
     this.hip.rotation.set(0, 0, 0);
     this.torso.rotation.set(0, 0, 0);
@@ -415,10 +581,18 @@ export class RunnerCharacter {
 
     if (this.crashed) {
       this.crashTimer += dt;
-      const t = Math.min(1, this.crashTimer * 3.8);
-      this.body.rotation.x = THREE.MathUtils.lerp(0, -1.42, t);
-      this.body.position.y = THREE.MathUtils.lerp(0, -0.35, t);
-      this.body.position.z = THREE.MathUtils.lerp(0, 0.58, t);
+      if (this.gltfModel && this.actions.death && this.gltfMixer) {
+        // Real Mixamo falling-back-death.fbx plays once and clamps on final frame
+        this.gltfMixer.update(dt);
+        this.gltfPivot.rotation.x = THREE.MathUtils.lerp(this.gltfPivot.rotation.x, 0, Math.min(1, dt * 10));
+        this.gltfPivot.scale.y = THREE.MathUtils.lerp(this.gltfPivot.scale.y, 1, Math.min(1, dt * 10));
+        this.gltfPivot.position.y = THREE.MathUtils.lerp(this.gltfPivot.position.y, 0, Math.min(1, dt * 10));
+      } else {
+        const t = Math.min(1, this.crashTimer * 3.8);
+        this.body.rotation.x = THREE.MathUtils.lerp(0, -1.42, t);
+        this.body.position.y = THREE.MathUtils.lerp(0, -0.35, t);
+        this.body.position.z = THREE.MathUtils.lerp(0, 0.58, t);
+      }
       return;
     }
 
@@ -428,76 +602,69 @@ export class RunnerCharacter {
     this.body.rotation.z = this.bankAngle;
     this.body.rotation.y = this.bankAngle * 0.3;
 
-    // Dedicated real GLB runner animation path
+    // Dedicated real GLB runner animation path with retargeted Mixamo FBX clips
     if (this.gltfModel) {
       const speedScale = state.speed
         ? THREE.MathUtils.clamp(state.speed / CONFIG.BASE_SPEED, 0.85, 2.2)
         : 0.7;
 
+      // Determine desired animation state with smooth crossFadeTo transitions
+      if (state.mode === 'playing') {
+        if (this.currentAnimState === 'stumble') {
+          this.oneShotReturnTimer -= dt;
+          if (this.oneShotReturnTimer <= 0) {
+            this.playAnimState('run', 0.18);
+          }
+        } else if (state.isSliding && this.actions.slide) {
+          if (this.currentAnimState !== 'slide') {
+            this.playAnimState('slide', 0.1);
+          }
+        } else if (!state.isGrounded && this.actions.jump) {
+          if (this.currentAnimState !== 'jump') {
+            this.playAnimState('jump', 0.09);
+          }
+        } else if (this.currentAnimState !== 'run') {
+          this.playAnimState('run', 0.16);
+        }
+      } else if (state.mode === 'menu' && this.currentAnimState !== 'run') {
+        this.playAnimState('run', 0.15);
+      }
+
       if (this.gltfMixer) {
         if (state.mode === 'menu') {
           this.gltfMixer.update(dt * 0.42);
         } else if (state.mode === 'playing') {
-          const animRate = state.isGrounded && !state.isSliding ? speedScale : speedScale * 0.5;
+          const animRate = this.currentAnimState === 'run' ? speedScale : 1.05;
           this.gltfMixer.update(dt * animRate);
         }
       }
 
-      // Smooth procedural pitch, crouch, and stumble wobble
-      const stumbleTilt =
-        state.stumbleTimer > 0 ? Math.sin(performance.now() * 0.036) * 0.16 : 0;
+      // Keep feet grounded cleanly at y = 0 when real FBX clips are playing
+      const usingRealSlide = state.isSliding && Boolean(this.actions.slide);
+      const usingRealJump = !state.isGrounded && Boolean(this.actions.jump);
 
-      if (state.isSliding) {
-        // Low crouch-slide / forward tuck lean to clearly pass beneath gantries without clipping gravel
-        this.gltfPivot.rotation.x = THREE.MathUtils.lerp(
-          this.gltfPivot.rotation.x,
-          0.85,
-          Math.min(1, dt * 18)
-        );
-        this.gltfPivot.scale.y = THREE.MathUtils.lerp(
-          this.gltfPivot.scale.y,
-          0.56,
-          Math.min(1, dt * 18)
-        );
-        this.gltfPivot.position.y = THREE.MathUtils.lerp(
-          this.gltfPivot.position.y,
-          0.24,
-          Math.min(1, dt * 18)
-        );
-      } else if (!state.isGrounded) {
-        // Athletic forward tilt during jump rise, level out on descent
+      const stumbleTilt =
+        state.stumbleTimer > 0 && !this.actions.stumble
+          ? Math.sin(performance.now() * 0.036) * 0.16
+          : 0;
+
+      if (state.isSliding && !usingRealSlide) {
+        this.gltfPivot.rotation.x = THREE.MathUtils.lerp(this.gltfPivot.rotation.x, 0.85, Math.min(1, dt * 18));
+        this.gltfPivot.scale.y = THREE.MathUtils.lerp(this.gltfPivot.scale.y, 0.56, Math.min(1, dt * 18));
+        this.gltfPivot.position.y = THREE.MathUtils.lerp(this.gltfPivot.position.y, 0.24, Math.min(1, dt * 18));
+      } else if (!state.isGrounded && !usingRealJump) {
         const jumpPitch = state.velY > 0 ? -0.18 : 0.12;
-        this.gltfPivot.rotation.x = THREE.MathUtils.lerp(
-          this.gltfPivot.rotation.x,
-          jumpPitch,
-          Math.min(1, dt * 12)
-        );
-        this.gltfPivot.scale.y = THREE.MathUtils.lerp(
-          this.gltfPivot.scale.y,
-          0.92,
-          Math.min(1, dt * 12)
-        );
-        this.gltfPivot.position.y = THREE.MathUtils.lerp(
-          this.gltfPivot.position.y,
-          0,
-          Math.min(1, dt * 12)
-        );
+        this.gltfPivot.rotation.x = THREE.MathUtils.lerp(this.gltfPivot.rotation.x, jumpPitch, Math.min(1, dt * 12));
+        this.gltfPivot.scale.y = THREE.MathUtils.lerp(this.gltfPivot.scale.y, 0.92, Math.min(1, dt * 12));
+        this.gltfPivot.position.y = THREE.MathUtils.lerp(this.gltfPivot.position.y, 0, Math.min(1, dt * 12));
       } else {
         this.gltfPivot.rotation.x = THREE.MathUtils.lerp(
           this.gltfPivot.rotation.x,
-          state.mode === 'playing' ? -0.06 : 0,
+          state.mode === 'playing' && this.currentAnimState === 'run' ? -0.05 : 0,
           Math.min(1, dt * 12)
         );
-        this.gltfPivot.scale.y = THREE.MathUtils.lerp(
-          this.gltfPivot.scale.y,
-          1.0,
-          Math.min(1, dt * 14)
-        );
-        this.gltfPivot.position.y = THREE.MathUtils.lerp(
-          this.gltfPivot.position.y,
-          0,
-          Math.min(1, dt * 14)
-        );
+        this.gltfPivot.scale.y = THREE.MathUtils.lerp(this.gltfPivot.scale.y, 1.0, Math.min(1, dt * 14));
+        this.gltfPivot.position.y = THREE.MathUtils.lerp(this.gltfPivot.position.y, 0, Math.min(1, dt * 14));
       }
       this.gltfPivot.rotation.z = stumbleTilt;
 

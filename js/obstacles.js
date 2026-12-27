@@ -14,6 +14,7 @@ export class ObstacleManager {
 
     this.nextSpawnZ = -44;
     this.waveCount = 0;
+    this.trainTemplate = null;
 
     // Pooled SpotLight tracking the closest oncoming train (real reflections off wet rails at 60 FPS)
     this.trainSpotLight = new THREE.SpotLight(0xfff4d6, 0, 52, Math.PI / 6.5, 0.5, 1.3);
@@ -22,6 +23,169 @@ export class ObstacleManager {
 
     this._initMaterials();
     this._initPools();
+  }
+
+  /**
+   * Load the real 3D subway train model from ./assets/train.glb, strip any built-in
+   * rail/ground/floor/grass meshes, auto-orient & scale to fit lane width cleanly at y = 0,
+   * boost daytime PBR reflections, and clone into every pooled train slot.
+   */
+  async loadTrainModel(url = './assets/train.glb') {
+    try {
+      const [{ GLTFLoader }, { DRACOLoader }, { MeshoptDecoder }] = await Promise.all([
+        import('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/GLTFLoader.js'),
+        import('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/DRACOLoader.js'),
+        import('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/libs/meshopt_decoder.module.js'),
+      ]);
+
+      const loader = new GLTFLoader();
+      const dracoLoader = new DRACOLoader();
+      dracoLoader.setDecoderPath(
+        'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/libs/draco/gltf/'
+      );
+      loader.setDRACOLoader(dracoLoader);
+
+      if (MeshoptDecoder) {
+        if (MeshoptDecoder.ready) {
+          await MeshoptDecoder.ready;
+        }
+        loader.setMeshoptDecoder(MeshoptDecoder);
+      }
+
+      const gltf = await loader.loadAsync(url);
+      const model = gltf.scene;
+      const stripPattern = /(rail|ground|track|floor|plane|grass|sleeper|ballast)/i;
+      const toRemove = [];
+
+      // Strip built-in rail/ground meshes & enhance remaining train PBR materials
+      model.traverse((child) => {
+        if (!child.isMesh) return;
+        const matNames = Array.isArray(child.material)
+          ? child.material.map((m) => m?.name || '').join(' ')
+          : child.material?.name || '';
+        const combined = `${child.name || ''} ${matNames}`;
+        if (stripPattern.test(combined)) {
+          toRemove.push(child);
+          return;
+        }
+
+        child.castShadow = true;
+        child.receiveShadow = true;
+
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
+            const isGlass = /glass|window|blank/i.test(mat.name || '');
+            const isWheel = /wheel|bogie|metal|steel/i.test(mat.name || '');
+            if (isGlass) {
+              mat.roughness = Math.min(mat.roughness ?? 0.2, 0.16);
+              mat.metalness = Math.max(mat.metalness ?? 0.5, 0.72);
+              mat.envMapIntensity = 1.7;
+            } else if (isWheel) {
+              mat.roughness = Math.min(mat.roughness ?? 0.45, 0.42);
+              mat.metalness = Math.max(mat.metalness ?? 0.65, 0.78);
+              mat.envMapIntensity = 1.2;
+            } else {
+              mat.roughness = Math.min(mat.roughness ?? 0.5, 0.42);
+              mat.metalness = Math.max(mat.metalness ?? 0.35, 0.45);
+              mat.envMapIntensity = 1.3;
+            }
+            mat.needsUpdate = true;
+          }
+        }
+      });
+
+      for (const obj of toRemove) {
+        obj.removeFromParent();
+      }
+
+      // Compute bounds after removing built-in rails, orient longest axis along Z
+      model.updateMatrixWorld(true);
+      let box = new THREE.Box3().setFromObject(model);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      if (size.x > size.z) {
+        model.rotation.y = Math.PI / 2;
+        model.updateMatrixWorld(true);
+        box = new THREE.Box3().setFromObject(model);
+        box.getSize(size);
+      }
+
+      // Auto-scale uniformly to fit our lane width cleanly (~2.62 units wide)
+      const targetWidth = 2.62;
+      if (size.x > 0.001) {
+        const scale = targetWidth / size.x;
+        model.scale.setScalar(scale);
+        model.updateMatrixWorld(true);
+      }
+
+      // Center X/Z and place bottom of wheels precisely at y = 0
+      const finalBox = new THREE.Box3().setFromObject(model);
+      const finalSize = new THREE.Vector3();
+      const finalCenter = new THREE.Vector3();
+      finalBox.getSize(finalSize);
+      finalBox.getCenter(finalCenter);
+
+      model.position.x -= finalCenter.x;
+      model.position.z -= finalCenter.z;
+      model.position.y -= finalBox.min.y;
+
+      const templateGroup = new THREE.Group();
+      templateGroup.add(model);
+      this.trainTemplate = templateGroup;
+
+      // Replace procedural train car bodies in the pool with clones of train.glb
+      for (const t of this.trains) {
+        const clone = templateGroup.clone(true);
+        // Hide existing procedural car meshes while preserving dynamic headlight/taillight sprites
+        for (const child of t.mesh.children) {
+          if (child === t.headlightGroup || child === t.tailGroup) {
+            child.visible = true;
+          } else {
+            child.visible = false;
+          }
+        }
+        t.mesh.add(clone);
+        t.width = finalSize.x;
+        t.height = finalSize.y;
+        t.length = finalSize.z;
+
+        // Re-align front headlight & rear taillight positions to the real train's nose/tail
+        const halfZ = finalSize.z / 2;
+        const oldFrontZ = t.originalLength / 2 + 0.02;
+        if (t.headlightGroup) {
+          t.headlightGroup.position.z = halfZ - oldFrontZ;
+        }
+        if (t.tailGroup) {
+          t.tailGroup.position.z = -(halfZ - oldFrontZ);
+        }
+      }
+
+      // Enhance 02___Default window glass specifically so it looks like real daytime tinted reflective glass
+      templateGroup.traverse((child) => {
+        if (!child.isMesh) return;
+        const m = child.material;
+        if (m && /02___default/i.test(m.name || '')) {
+          m.color?.setHex(0x162b44);
+          m.opacity = 0.55;
+          m.transparent = true;
+          m.roughness = 0.08;
+          m.metalness = 0.88;
+          m.envMapIntensity = 1.9;
+          m.needsUpdate = true;
+        }
+      });
+
+      console.info(
+        `[NIGHTLINE] train.glb loaded: ${finalSize.x.toFixed(2)}w x ${finalSize.y.toFixed(2)}h x ${finalSize.z.toFixed(2)}l (removed ${toRemove.length} rail/ground meshes)`
+      );
+      dracoLoader.dispose();
+      return true;
+    } catch (err) {
+      console.error('train.glb failed to load:', err);
+      return false;
+    }
   }
 
   _initMaterials() {
@@ -295,21 +459,23 @@ export class ObstacleManager {
     group.add(headlightGroup);
 
     // Rear red circular taillights (-Z side)
+    const tailGroup = new THREE.Group();
     const tlGeo = new THREE.CylinderGeometry(0.16, 0.18, 0.1, 14);
     tlGeo.rotateX(Math.PI / 2);
     for (const tx of [-0.78, 0.78]) {
       const bezel = new THREE.Mesh(tlGeo, this.matBogie);
       bezel.position.set(tx, 1.38, -frontZ - 0.02);
-      group.add(bezel);
+      tailGroup.add(bezel);
       const tl = new THREE.Mesh(new THREE.CircleGeometry(0.13, 14), this.matTaillight);
       tl.rotation.y = Math.PI;
       tl.position.set(tx, 1.38, -frontZ - 0.08);
-      group.add(tl);
+      tailGroup.add(tl);
       const tg = new THREE.Sprite(this.matRedGlow);
       tg.position.set(tx, 1.38, -frontZ - 0.14);
       tg.scale.set(1.8, 1.8, 1);
-      group.add(tg);
+      tailGroup.add(tg);
     }
+    group.add(tailGroup);
 
     // Front hazard bumper / cowcatcher
     const bumper = new THREE.Mesh(new THREE.BoxGeometry(width + 0.06, 0.36, 0.24), this.matHazard);
@@ -322,8 +488,10 @@ export class ObstacleManager {
       type: 'train',
       mesh: group,
       headlightGroup,
+      tailGroup,
       flares,
       length,
+      originalLength: length,
       width,
       height: height + 0.7,
       lane: 1,

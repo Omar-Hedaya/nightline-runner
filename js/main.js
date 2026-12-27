@@ -3,8 +3,8 @@ import { CONFIG } from './config.js';
 import { createProceduralTextures } from './textures.js';
 import { SoundEngine } from './audio.js';
 import { EnvironmentManager } from './environment.js';
-import { RunnerCharacter } from './character.js?v=4';
-import { ObstacleManager } from './obstacles.js';
+import { RunnerCharacter } from './character.js?v=5';
+import { ObstacleManager } from './obstacles.js?v=5';
 import { InputController } from './controls.js';
 import { UIManager } from './ui.js';
 
@@ -46,6 +46,8 @@ class NightlineGame {
     // Load the real rigged Mixamo GLB runner asynchronously (procedural character acts as silent fallback)
     this.character.loadExternalModel('./assets/runner-compressed.glb');
     this.obstacles = new ObstacleManager(this.scene, this.textures);
+    // Load the real 3D subway train model asynchronously (procedural trains remain as fallback)
+    this.obstacles.loadTrainModel('./assets/train.glb');
 
     this.ui = new UIManager({
       onStart: () => this.startGame(),
@@ -271,6 +273,7 @@ class NightlineGame {
       this.currentLane = this.prevLane;
       this.speed = Math.max(CONFIG.BASE_SPEED, this.speed * 0.84);
       this.cameraShake = 0.46;
+      this.character.triggerStumble();
       this.sound.playStumble();
       this.ui.flashHit();
       this.ui.showToast('STUMBLED! WATCH OUT');
