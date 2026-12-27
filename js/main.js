@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
-import { createProceduralTextures } from './textures.js';
+import { createProceduralTextures } from './textures.js?v=9';
 import { SoundEngine } from './audio.js';
-import { EnvironmentManager } from './environment.js?v=7';
+import { EnvironmentManager } from './environment.js?v=9';
 import { RunnerCharacter } from './character.js?v=6';
 import { ObstacleManager } from './obstacles.js?v=7';
 import { InputController } from './controls.js';
@@ -32,7 +32,7 @@ class NightlineGame {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.94;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(CONFIG.FOG_COLOR);
@@ -147,11 +147,11 @@ class NightlineGame {
   }
 
   _setupLights() {
-    const hemi = new THREE.HemisphereLight(0x9bd0ff, 0x8a7d6c, 1.05);
+    const hemi = new THREE.HemisphereLight(0x7aaee0, 0x3a3530, 0.58);
     this.scene.add(hemi);
 
-    const dirLight = new THREE.DirectionalLight(0xfff1d6, 2.35);
-    dirLight.position.set(16, 28, 18);
+    const dirLight = new THREE.DirectionalLight(0xffe6be, 2.85);
+    dirLight.position.set(22, 22, 14);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(1024, 1024);
     dirLight.shadow.camera.near = 2;
@@ -161,12 +161,12 @@ class NightlineGame {
     dirLight.shadow.camera.right = d;
     dirLight.shadow.camera.top = d;
     dirLight.shadow.camera.bottom = -d;
-    dirLight.shadow.bias = -0.0005;
+    dirLight.shadow.bias = -0.0004;
     this.scene.add(dirLight);
     this.scene.add(dirLight.target);
 
-    const rim = new THREE.DirectionalLight(0xbae6fd, 0.55);
-    rim.position.set(-14, 12, -28);
+    const rim = new THREE.DirectionalLight(0x8bb8e8, 0.35);
+    rim.position.set(-16, 10, -28);
     this.scene.add(rim);
 
     return { hemi, dirLight, rim };
@@ -428,8 +428,8 @@ class NightlineGame {
       this.ui.showToast(`ENTERING ${zoneName}`);
     });
 
-    // Keep sunlight shadow frustum locked near runner
-    this.lighting.dirLight.position.set(this.laneX + 16, 28, this.playerZ + 18);
+    // Keep sunlight shadow frustum locked near runner at a dramatic raking angle
+    this.lighting.dirLight.position.set(this.laneX + 22, 22, this.playerZ + 14);
     this.lighting.dirLight.target.position.set(this.laneX, 0, this.playerZ - 14);
 
     // Update obstacles, headlight SpotLight reflection, ramps, and Near-Miss Bonus detection

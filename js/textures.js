@@ -41,40 +41,49 @@ function buildGravelMaps(maxAniso) {
   const r = rough.getContext('2d');
   const rand = mulberry32(1042);
 
-  c.fillStyle = '#6c6862';
+  // Dark weathered railway ballast bed base
+  c.fillStyle = '#2d2f33';
   c.fillRect(0, 0, size, size);
-  b.fillStyle = '#505050';
+  b.fillStyle = '#262626';
   b.fillRect(0, 0, size, size);
-  r.fillStyle = '#d4d4d4';
+  r.fillStyle = '#dcdcdc';
   r.fillRect(0, 0, size, size);
 
-  // Sunlit crushed granite ballast pebbles
-  for (let i = 0; i < 2600; i++) {
+  // Dense, realistic crushed granite/basalt angular stone chips
+  for (let i = 0; i < 6500; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const rad = 1.6 + rand() * 4.2;
-    const tone = 82 + Math.floor(rand() * 76);
-    const warm = Math.floor(rand() * 16) - 4;
-    c.fillStyle = `rgb(${tone + warm}, ${tone + Math.floor(warm * 0.4)}, ${tone - Math.floor(warm * 0.3)})`;
+    const rad = 0.8 + rand() * 2.1;
+    const tone = 42 + Math.floor(rand() * 52);
+    const rust = rand() > 0.78 ? Math.floor(rand() * 14) : 0;
+    c.fillStyle = `rgb(${tone + rust}, ${tone + Math.floor(rust * 0.35)}, ${tone - Math.floor(rust * 0.25)})`;
     c.beginPath();
-    c.ellipse(x, y, rad, rad * (0.65 + rand() * 0.5), rand() * Math.PI, 0, Math.PI * 2);
+    c.ellipse(x, y, rad, rad * (0.55 + rand() * 0.55), rand() * Math.PI, 0, Math.PI * 2);
     c.fill();
 
-    const bv = 60 + Math.floor(rand() * 175);
+    const bv = 50 + Math.floor(rand() * 195);
     b.fillStyle = `rgb(${bv},${bv},${bv})`;
     b.beginPath();
-    b.ellipse(x, y, rad, rad * 0.78, rand() * Math.PI, 0, Math.PI * 2);
+    b.ellipse(x, y, rad, rad * 0.7, rand() * Math.PI, 0, Math.PI * 2);
     b.fill();
 
-    const rv = 155 + Math.floor(rand() * 85);
+    const rv = 175 + Math.floor(rand() * 72);
     r.fillStyle = `rgb(${rv},${rv},${rv})`;
     r.fillRect(x - rad * 0.5, y - rad * 0.5, rad, rad);
   }
 
+  // Subtle dark iron/oil dust center streak
+  const streak = c.createLinearGradient(0, 0, size, 0);
+  streak.addColorStop(0, 'rgba(18,16,14,0)');
+  streak.addColorStop(0.5, 'rgba(26,20,16,0.28)');
+  streak.addColorStop(1, 'rgba(18,16,14,0)');
+  c.fillStyle = streak;
+  c.fillRect(0, 0, size, size);
+
   return {
-    map: makeTexture(col, { repeatX: 2.5, repeatY: 6, srgb: true, anisotropy: maxAniso }),
-    bumpMap: makeTexture(bump, { repeatX: 2.5, repeatY: 6, anisotropy: maxAniso }),
-    roughnessMap: makeTexture(rough, { repeatX: 2.5, repeatY: 6, anisotropy: maxAniso }),
+    map: makeTexture(col, { repeatX: 6, repeatY: 16, srgb: true, anisotropy: maxAniso }),
+    bumpMap: makeTexture(bump, { repeatX: 6, repeatY: 16, anisotropy: maxAniso }),
+    roughnessMap: makeTexture(rough, { repeatX: 6, repeatY: 16, anisotropy: maxAniso }),
   };
 }
 
@@ -387,36 +396,182 @@ function buildStationSignMap(text, subtext, accent, maxAniso) {
   return makeTexture(c, { srgb: true, anisotropy: maxAniso });
 }
 
-function buildDayCityFacadeMap(baseHex, seed, maxAniso) {
-  const c = createCanvas(256, 512);
-  const r = createCanvas(256, 512);
+function buildRealisticCityFacade(style, seed, maxAniso) {
+  const w = 512;
+  const h = 512;
+  const c = createCanvas(w, h);
+  const r = createCanvas(w, h);
+  const b = createCanvas(w, h);
+  const m = createCanvas(w, h);
   const ctx = c.getContext('2d');
   const ro = r.getContext('2d');
+  const bu = b.getContext('2d');
+  const me = m.getContext('2d');
   const rand = mulberry32(seed);
 
-  ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 256, 512);
-  ro.fillStyle = '#c8c8c8';
-  ro.fillRect(0, 0, 256, 512);
+  if (style === 'concrete') {
+    ctx.fillStyle = '#4c5158';
+    ctx.fillRect(0, 0, w, h);
+    ro.fillStyle = '#cfcfcf';
+    ro.fillRect(0, 0, w, h);
+    bu.fillStyle = '#909090';
+    bu.fillRect(0, 0, w, h);
+    me.fillStyle = '#141414';
+    me.fillRect(0, 0, w, h);
 
-  // Daytime architectural sky-reflecting windows
-  for (let y = 16; y < 500; y += 22) {
-    for (let x = 14; x < 244; x += 26) {
-      const shade = rand() > 0.35 ? '#4c7ba6' : '#325270';
-      ctx.fillStyle = shade;
-      ctx.fillRect(x, y, 17, 13);
-      // Subtle top sky highlight
-      ctx.fillStyle = 'rgba(210, 236, 255, 0.35)';
-      ctx.fillRect(x, y, 17, 4);
-      // Reflective window glass on roughness map
-      ro.fillStyle = '#242424';
-      ro.fillRect(x, y, 17, 13);
+    // Precast concrete panel grid & grime speckles
+    for (let i = 0; i < 4200; i++) {
+      const px = rand() * w;
+      const py = rand() * h;
+      const v = 56 + Math.floor(rand() * 42);
+      ctx.fillStyle = `rgba(${v},${v + 2},${v + 4},0.35)`;
+      ctx.fillRect(px, py, 2 + rand() * 3, 2 + rand() * 3);
+    }
+
+    // Horizontal spandrel ledges + recessed sky-reflecting office windows
+    for (let y = 14; y < h; y += 44) {
+      // Dark underside shadow ledge
+      ctx.fillStyle = '#33383f';
+      ctx.fillRect(0, y - 5, w, 5);
+      bu.fillStyle = '#d4d4d4';
+      bu.fillRect(0, y - 6, w, 6);
+
+      for (let x = 14; x < w - 10; x += 48) {
+        const ww = 34;
+        const wh = 26;
+        // Dark steel mullion frame
+        ctx.fillStyle = '#1d2229';
+        ctx.fillRect(x - 2, y - 2, ww + 4, wh + 4);
+        bu.fillStyle = '#363636';
+        bu.fillRect(x, y, ww, wh);
+
+        // Varied interior depth + subtle sky reflection gradient
+        const dark = 18 + Math.floor(rand() * 24);
+        const wg = ctx.createLinearGradient(x, y, x, y + wh);
+        wg.addColorStop(0, `rgb(${dark + 22},${dark + 38},${dark + 54})`);
+        wg.addColorStop(1, `rgb(${dark},${dark + 8},${dark + 16})`);
+        ctx.fillStyle = wg;
+        ctx.fillRect(x, y, ww, wh);
+
+        // Optional interior blind slat
+        if (rand() > 0.52) {
+          ctx.fillStyle = 'rgba(130, 140, 152, 0.22)';
+          ctx.fillRect(x, y, ww, wh * (0.25 + rand() * 0.35));
+        }
+
+        // Low roughness & high metalness for glossy glass panes
+        ro.fillStyle = '#242424';
+        ro.fillRect(x, y, ww, wh);
+        me.fillStyle = '#c8c8c8';
+        me.fillRect(x, y, ww, wh);
+      }
+    }
+
+    // Subtle vertical rain-streak weathering
+    for (let i = 0; i < 36; i++) {
+      const sx = rand() * w;
+      const sg = ctx.createLinearGradient(sx, 0, sx, h);
+      sg.addColorStop(0, 'rgba(20,22,26,0.22)');
+      sg.addColorStop(0.5, 'rgba(20,22,26,0.06)');
+      sg.addColorStop(1, 'rgba(20,22,26,0.25)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(sx, 0, 4 + rand() * 14, h);
+    }
+  } else if (style === 'brick') {
+    ctx.fillStyle = '#47302a';
+    ctx.fillRect(0, 0, w, h);
+    ro.fillStyle = '#dedede';
+    ro.fillRect(0, 0, w, h);
+    bu.fillStyle = '#9a9a9a';
+    bu.fillRect(0, 0, w, h);
+    me.fillStyle = '#080808';
+    me.fillRect(0, 0, w, h);
+
+    // Individual weathered dark brick courses
+    for (let y = 0; y < h; y += 8) {
+      const offset = (y / 8) % 2 === 0 ? 0 : 8;
+      ctx.fillStyle = 'rgba(24,20,18,0.45)';
+      ctx.fillRect(0, y, w, 1);
+      bu.fillStyle = '#404040';
+      bu.fillRect(0, y, w, 1);
+      for (let x = -offset; x < w; x += 16) {
+        const shade = Math.floor(rand() * 24) - 10;
+        ctx.fillStyle = `rgb(${78 + shade},${48 + Math.floor(shade * 0.6)},${40 + Math.floor(shade * 0.5)})`;
+        ctx.fillRect(x + 1, y + 1, 14, 6);
+      }
+    }
+
+    // Industrial steel-frame recessed loft windows with stone sills
+    for (let y = 26; y < h; y += 64) {
+      for (let x = 22; x < w - 16; x += 64) {
+        const ww = 38;
+        const wh = 40;
+        // Stone lintel & sill
+        ctx.fillStyle = '#6c6a66';
+        ctx.fillRect(x - 3, y - 5, ww + 6, 5);
+        ctx.fillRect(x - 3, y + wh, ww + 6, 5);
+        bu.fillStyle = '#ececec';
+        bu.fillRect(x - 3, y - 5, ww + 6, 5);
+        bu.fillRect(x - 3, y + wh, ww + 6, 5);
+
+        ctx.fillStyle = '#182028';
+        ctx.fillRect(x, y, ww, wh);
+        // Subtle 2x2 steel muntin bars
+        ctx.fillStyle = '#2d333b';
+        ctx.fillRect(x + ww / 2 - 1, y, 2, wh);
+        ctx.fillRect(x, y + wh / 2 - 1, ww, 2);
+
+        ro.fillStyle = '#2a2a2a';
+        ro.fillRect(x, y, ww, wh);
+        bu.fillStyle = '#282828';
+        bu.fillRect(x, y, ww, wh);
+        me.fillStyle = '#b4b4b4';
+        me.fillRect(x, y, ww, wh);
+      }
+    }
+  } else {
+    // Sleek dark steel-and-glass curtain wall skyscraper
+    ctx.fillStyle = '#222b36';
+    ctx.fillRect(0, 0, w, h);
+    ro.fillStyle = '#2a2a2a';
+    ro.fillRect(0, 0, w, h);
+    bu.fillStyle = '#606060';
+    bu.fillRect(0, 0, w, h);
+    me.fillStyle = '#d4d4d4';
+    me.fillRect(0, 0, w, h);
+
+    for (let y = 0; y < h; y += 32) {
+      for (let x = 0; x < w; x += 32) {
+        const tint = 28 + Math.floor(rand() * 34);
+        const g = ctx.createLinearGradient(x, y, x + 32, y + 32);
+        g.addColorStop(0, `rgb(${tint + 12},${tint + 32},${tint + 52})`);
+        g.addColorStop(1, `rgb(${tint - 4},${tint + 10},${tint + 24})`);
+        ctx.fillStyle = g;
+        ctx.fillRect(x + 2, y + 2, 28, 28);
+
+        if (rand() > 0.6) {
+          ctx.fillStyle = 'rgba(180,205,230,0.14)';
+          ctx.fillRect(x + 2, y + 2, 28, 10 + rand() * 8);
+        }
+        // Dark anodized mullions
+        ctx.fillStyle = '#141920';
+        ctx.fillRect(x, y, 2, 32);
+        ctx.fillRect(x, y, 32, 2);
+        bu.fillStyle = '#d0d0d0';
+        bu.fillRect(x, y, 2, 32);
+        bu.fillRect(x, y, 32, 2);
+        ro.fillStyle = '#888888';
+        ro.fillRect(x, y, 2, 32);
+        ro.fillRect(x, y, 32, 2);
+      }
     }
   }
 
   return {
-    map: makeTexture(c, { srgb: true, anisotropy: maxAniso }),
-    roughnessMap: makeTexture(ro, { anisotropy: maxAniso }),
+    map: makeTexture(c, { repeatX: 1, repeatY: 1.5, srgb: true, anisotropy: maxAniso }),
+    roughnessMap: makeTexture(ro, { repeatX: 1, repeatY: 1.5, anisotropy: maxAniso }),
+    bumpMap: makeTexture(bu, { repeatX: 1, repeatY: 1.5, anisotropy: maxAniso }),
+    metalnessMap: makeTexture(m, { repeatX: 1, repeatY: 1.5, anisotropy: maxAniso }),
   };
 }
 
@@ -578,8 +733,9 @@ export function createProceduralTextures(renderer) {
     gantrySign: buildGantrySignMap(maxAniso),
     stationSignA: buildStationSignMap('PLATFORM 04', 'EXPRESS RAIL YARD', '#f59e0b', maxAniso),
     stationSignB: buildStationSignMap('CENTRAL LINE', 'OVERPASS • NORTH EXIT', '#0284c7', maxAniso),
-    cityA: buildDayCityFacadeMap('#b8c1cb', 811, maxAniso),
-    cityB: buildDayCityFacadeMap('#9ba7b4', 919, maxAniso),
+    cityA: buildRealisticCityFacade('concrete', 811, maxAniso),
+    cityB: buildRealisticCityFacade('brick', 919, maxAniso),
+    cityC: buildRealisticCityFacade('glass', 1024, maxAniso),
     coin: buildCoinMap(maxAniso),
     skyDome: buildDaytimeSkyTexture(),
     warmGlow: buildGlowSpriteTexture('rgba(255, 210, 128, 1)'),

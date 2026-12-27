@@ -4,39 +4,39 @@ import { CONFIG } from './config.js';
 export const ZONES = [
   {
     name: 'RAIL YARD',
-    fogColor: new THREE.Color(0x9bc7f0),
-    fogDensity: 0.0046,
-    sunColor: new THREE.Color(0xfff1d6),
-    sunIntensity: 2.35,
-    hemiSky: new THREE.Color(0x9bd0ff),
-    hemiGround: new THREE.Color(0x8a7d6c),
-    hemiIntensity: 1.05,
-    envIntensity: 0.95,
-    skyTint: new THREE.Color(0xffffff),
+    fogColor: new THREE.Color(0x88a9c8),
+    fogDensity: 0.0058,
+    sunColor: new THREE.Color(0xffe6be),
+    sunIntensity: 2.85,
+    hemiSky: new THREE.Color(0x7aaee0),
+    hemiGround: new THREE.Color(0x3a3530),
+    hemiIntensity: 0.58,
+    envIntensity: 0.85,
+    skyTint: new THREE.Color(0xf0f4f8),
   },
   {
     name: 'OVERPASS BRIDGE',
-    fogColor: new THREE.Color(0xd2e4f4),
-    fogDensity: 0.0056,
-    sunColor: new THREE.Color(0xfff6e8),
-    sunIntensity: 2.65,
-    hemiSky: new THREE.Color(0xbce0ff),
-    hemiGround: new THREE.Color(0x9ca3af),
-    hemiIntensity: 1.2,
-    envIntensity: 1.15,
-    skyTint: new THREE.Color(0xf0f8ff),
+    fogColor: new THREE.Color(0xa6bfd6),
+    fogDensity: 0.0052,
+    sunColor: new THREE.Color(0xfff0d8),
+    sunIntensity: 3.05,
+    hemiSky: new THREE.Color(0x95c2ed),
+    hemiGround: new THREE.Color(0x4b5563),
+    hemiIntensity: 0.65,
+    envIntensity: 0.95,
+    skyTint: new THREE.Color(0xeaf2fa),
   },
   {
     name: 'METRO TUNNEL',
-    fogColor: new THREE.Color(0x1f2a3a),
-    fogDensity: 0.0175,
+    fogColor: new THREE.Color(0x111824),
+    fogDensity: 0.019,
     sunColor: new THREE.Color(0xffdfa8),
-    sunIntensity: 0.45,
-    hemiSky: new THREE.Color(0x475569),
-    hemiGround: new THREE.Color(0x27272a),
-    hemiIntensity: 0.55,
-    envIntensity: 0.28,
-    skyTint: new THREE.Color(0x2d3748),
+    sunIntensity: 0.35,
+    hemiSky: new THREE.Color(0x334155),
+    hemiGround: new THREE.Color(0x18181b),
+    hemiIntensity: 0.42,
+    envIntensity: 0.22,
+    skyTint: new THREE.Color(0x1e293b),
   },
 ];
 
@@ -84,19 +84,20 @@ export class EnvironmentManager {
     this.matGravel = new THREE.MeshStandardMaterial({
       map: this.textures.gravel.map,
       bumpMap: this.textures.gravel.bumpMap,
-      bumpScale: 0.14,
+      bumpScale: 0.22,
       roughnessMap: this.textures.gravel.roughnessMap,
-      roughness: 0.9,
-      metalness: 0.05,
+      roughness: 0.94,
+      metalness: 0.04,
     });
 
     this.matConcrete = new THREE.MeshStandardMaterial({
+      color: 0xb4bac2,
       map: this.textures.concrete.map,
       bumpMap: this.textures.concrete.bumpMap,
-      bumpScale: 0.06,
+      bumpScale: 0.09,
       roughnessMap: this.textures.concrete.roughnessMap,
-      roughness: 0.72,
-      metalness: 0.1,
+      roughness: 0.78,
+      metalness: 0.08,
     });
 
     this.matTactile = new THREE.MeshStandardMaterial({
@@ -361,46 +362,103 @@ export class EnvironmentManager {
 
   _buildSkyline() {
     this.skylineGroup = new THREE.Group();
-    const matA = new THREE.MeshStandardMaterial({
+    const matConcrete = new THREE.MeshStandardMaterial({
       map: this.textures.cityA.map,
       roughnessMap: this.textures.cityA.roughnessMap,
-      roughness: 0.72,
-      metalness: 0.25,
+      bumpMap: this.textures.cityA.bumpMap,
+      bumpScale: 0.14,
+      metalnessMap: this.textures.cityA.metalnessMap,
+      roughness: 0.85,
+      metalness: 0.65,
+      envMapIntensity: 1.05,
     });
-    const matB = new THREE.MeshStandardMaterial({
+    const matBrick = new THREE.MeshStandardMaterial({
       map: this.textures.cityB.map,
       roughnessMap: this.textures.cityB.roughnessMap,
-      roughness: 0.68,
-      metalness: 0.3,
+      bumpMap: this.textures.cityB.bumpMap,
+      bumpScale: 0.16,
+      metalnessMap: this.textures.cityB.metalnessMap,
+      roughness: 0.9,
+      metalness: 0.45,
+      envMapIntensity: 0.85,
+    });
+    const matGlass = new THREE.MeshStandardMaterial({
+      map: this.textures.cityC.map,
+      roughnessMap: this.textures.cityC.roughnessMap,
+      bumpMap: this.textures.cityC.bumpMap,
+      bumpScale: 0.08,
+      metalnessMap: this.textures.cityC.metalnessMap,
+      roughness: 0.4,
+      metalness: 0.88,
+      envMapIntensity: 1.35,
+    });
+    const matRoof = new THREE.MeshStandardMaterial({
+      color: 0x2a2f36,
+      roughness: 0.88,
+      metalness: 0.25,
     });
 
     const towers = [
-      { x: -46, z: -155, w: 22, h: 66, d: 20, m: matA },
-      { x: -24, z: -178, w: 18, h: 88, d: 18, m: matB },
-      { x: -2, z: -198, w: 26, h: 62, d: 20, m: matA },
-      { x: 22, z: -186, w: 22, h: 96, d: 20, m: matB },
-      { x: 46, z: -165, w: 20, h: 72, d: 20, m: matA },
-      { x: -62, z: -115, w: 18, h: 52, d: 18, m: matB },
-      { x: 60, z: -120, w: 20, h: 58, d: 18, m: matA },
-      { x: -34, z: -128, w: 14, h: 42, d: 14, m: matA },
-      { x: 34, z: -132, w: 14, h: 46, d: 14, m: matB },
+      { x: -46, z: -155, w: 22, h: 68, d: 20, m: matConcrete },
+      { x: -25, z: -178, w: 20, h: 92, d: 18, m: matGlass },
+      { x: -2, z: -198, w: 26, h: 66, d: 20, m: matConcrete },
+      { x: 22, z: -186, w: 22, h: 98, d: 20, m: matGlass },
+      { x: 46, z: -165, w: 20, h: 74, d: 20, m: matBrick },
+      { x: -58, z: -112, w: 18, h: 48, d: 18, m: matBrick },
+      { x: 56, z: -118, w: 20, h: 56, d: 18, m: matConcrete },
+      { x: -32, z: -124, w: 16, h: 42, d: 15, m: matBrick },
+      { x: 32, z: -128, w: 16, h: 46, d: 15, m: matConcrete },
+      // Mid-ground urban corridor flanking the yard
+      { x: -26, z: -78, w: 14, h: 28, d: 16, m: matBrick },
+      { x: 26, z: -86, w: 14, h: 34, d: 16, m: matConcrete },
+      { x: -28, z: -102, w: 15, h: 38, d: 16, m: matGlass },
+      { x: 28, z: -108, w: 15, h: 42, d: 16, m: matGlass },
     ];
+
     for (const t of towers) {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.d), t.m);
-      mesh.position.set(t.x, t.h / 2 - 4, t.z);
-      this.skylineGroup.add(mesh);
+      const group = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.d), t.m);
+      body.position.y = t.h / 2 - 4;
+      group.add(body);
+
+      // Dark concrete parapet cap
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(t.w + 0.6, 1.1, t.d + 0.6), matRoof);
+      cap.position.y = t.h - 3.6;
+      group.add(cap);
+
+      // Rooftop mechanical penthouse / HVAC setback for realistic silhouette
+      if (t.h >= 34) {
+        const ph = new THREE.Mesh(
+          new THREE.BoxGeometry(t.w * 0.48, 3.8 + (t.h % 5), t.d * 0.48),
+          matRoof
+        );
+        ph.position.set(t.w * 0.08, t.h - 1.5, -t.d * 0.06);
+        group.add(ph);
+      }
+
+      group.position.set(t.x, 0, t.z);
+      this.skylineGroup.add(group);
     }
     this.scene.add(this.skylineGroup);
   }
 
-  _normalizeProp(scene, targetHeight, { castShadow = false, receiveShadow = false } = {}) {
+  _normalizeProp(scene, targetHeight, { castShadow = false, receiveShadow = false, metalStyle = false } = {}) {
     scene.traverse((child) => {
       if (!child.isMesh) return;
       child.castShadow = castShadow;
       child.receiveShadow = receiveShadow;
       const mats = Array.isArray(child.material) ? child.material : [child.material];
       for (const m of mats) {
-        if (m && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) {
+        if (!m || (!m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial)) continue;
+        // Restyle bright cartoon-ish colors into realistic weathered industrial dark steel / muted wood
+        if (metalStyle && m.color) {
+          m.color.multiplyScalar(0.55);
+          m.roughness = 0.46;
+          m.metalness = 0.78;
+          m.envMapIntensity = 1.1;
+        } else if (m.color) {
+          m.color.multiplyScalar(0.68);
+          m.roughness = Math.max(m.roughness ?? 0.6, 0.72);
           m.envMapIntensity = 0.85;
         }
       }
@@ -426,9 +484,8 @@ export class EnvironmentManager {
   }
 
   /**
-   * Load the 5 free CC0 GLB props into ./assets/props/ and clone them efficiently
-   * across pooled chunks (reusing geometries/materials, shadows enabled selectively
-   * on foreground platform props only for smooth 60 FPS on mid-range Android).
+   * Load foreground industrial platform props (streetlamps, signals, benches) and restyle
+   * them into dark weathered steel/timber to match train.glb (cartoon buildings removed).
    */
   async loadProps() {
     try {
@@ -437,12 +494,10 @@ export class EnvironmentManager {
       );
       const loader = new GLTFLoader();
 
-      const [lampGltf, signalGltf, benchGltf, b6Gltf, bLargeGltf] = await Promise.allSettled([
+      const [lampGltf, signalGltf, benchGltf] = await Promise.allSettled([
         loader.loadAsync('./assets/props/streetlight_double.glb'),
         loader.loadAsync('./assets/props/traffic_light.glb'),
         loader.loadAsync('./assets/props/bench.glb'),
-        loader.loadAsync('./assets/props/building_6story.glb'),
-        loader.loadAsync('./assets/props/building_large.glb'),
       ]);
 
       const platformTopY = CONFIG.PLATFORM_HEIGHT - 0.12;
@@ -450,18 +505,29 @@ export class EnvironmentManager {
 
       const lampTmpl =
         lampGltf.status === 'fulfilled'
-          ? this._normalizeProp(lampGltf.value.scene, 5.2, { castShadow: true, receiveShadow: false })
+          ? this._normalizeProp(lampGltf.value.scene, 5.2, {
+              castShadow: true,
+              receiveShadow: false,
+              metalStyle: true,
+            })
           : null;
       const signalTmpl =
         signalGltf.status === 'fulfilled'
-          ? this._normalizeProp(signalGltf.value.scene, 4.1, { castShadow: false, receiveShadow: false })
+          ? this._normalizeProp(signalGltf.value.scene, 4.1, {
+              castShadow: false,
+              receiveShadow: false,
+              metalStyle: true,
+            })
           : null;
       const benchTmpl =
         benchGltf.status === 'fulfilled'
-          ? this._normalizeProp(benchGltf.value.scene, 0.88, { castShadow: true, receiveShadow: true })
+          ? this._normalizeProp(benchGltf.value.scene, 0.88, {
+              castShadow: true,
+              receiveShadow: true,
+              metalStyle: false,
+            })
           : null;
 
-      // Place foreground platform props across all pooled scrolling chunks
       if (lampTmpl || signalTmpl || benchTmpl) {
         for (let i = 0; i < this.chunks.length; i++) {
           const chunk = this.chunks[i];
@@ -493,35 +559,8 @@ export class EnvironmentManager {
         }
       }
 
-      // Flank the distant skyline with detailed CC0 urban buildings (no shadow casting for 60 FPS)
-      const b6Tmpl =
-        b6Gltf.status === 'fulfilled'
-          ? this._normalizeProp(b6Gltf.value.scene, 28, { castShadow: false, receiveShadow: false })
-          : null;
-      const bLargeTmpl =
-        bLargeGltf.status === 'fulfilled'
-          ? this._normalizeProp(bLargeGltf.value.scene, 36, { castShadow: false, receiveShadow: false })
-          : null;
-
-      if (b6Tmpl || bLargeTmpl) {
-        const placements = [
-          { x: -25, z: -76, s: 1.0, ry: Math.PI / 2, tmpl: b6Tmpl },
-          { x: 25, z: -84, s: 1.05, ry: -Math.PI / 2, tmpl: bLargeTmpl },
-          { x: -27, z: -112, s: 1.15, ry: 0.2, tmpl: bLargeTmpl },
-          { x: 27, z: -120, s: 1.08, ry: -0.25, tmpl: b6Tmpl },
-        ];
-        for (const p of placements) {
-          if (!p.tmpl) continue;
-          const b = p.tmpl.clone(true);
-          b.position.set(p.x, -0.5, p.z);
-          b.scale.setScalar(p.s);
-          b.rotation.y = p.ry;
-          this.skylineGroup.add(b);
-        }
-      }
-
       console.info(
-        `[NIGHTLINE] Props loaded: lamp=${lampGltf.status}, signal=${signalGltf.status}, bench=${benchGltf.status}, b6=${b6Gltf.status}, bLarge=${bLargeGltf.status}`
+        `[NIGHTLINE] Props loaded: lamp=${lampGltf.status}, signal=${signalGltf.status}, bench=${benchGltf.status}`
       );
       return true;
     } catch (err) {
